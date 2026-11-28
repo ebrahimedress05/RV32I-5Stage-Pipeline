@@ -1,30 +1,228 @@
-# RV32I Pipelined Processor Group Project
+# RV32I 5-Stage Pipelined Processor
 
-**Team Size:** 4–6 students · **ISA:** RV32I · **Toolchain:** SystemVerilog + Verilator 5.0+ + Python 3  
-**Final Deadline:** Tuesday, December 22, 2026 *(No late submissions accepted)*
+A 5-stage pipelined **RV32I** processor in **SystemVerilog**, verified with **Verilator 5** against a Python golden model.
 
-This repository is the starter skeleton for building a 5-stage pipelined **RV32I** processor in SystemVerilog. It includes a working datapath skeleton (`rtl/`), module stubs for all phases, a standalone RV32I assembler (`sw/asm.py`), an expanded reference simulator (`sw/golden_model.py`), and a Verilator testbench harness (`tb/tb_core.sv`).
+**ISA:** RV32I · **Toolchain:** SystemVerilog + Verilator 5.0+ + Python 3
 
----
-
-## 1. Project Phases & Outline
-
-The phases below are provided purely as a structured outline to guide your implementation and verification before the final submission.
-
-| Phase | Core Scope & Objectives | Key Starter Files |
-| :--- | :--- | :--- |
-| **Phase 0: Baseline Datapath Check** | Write your own simple **hazard-free** RV32I assembly program (spacing dependencies by 3+ instructions/`nop`s, covering ALU ops, `lui`, `sw`, `lw`, and `ebreak`) to verify the unmodified 5-stage pipeline passes against `sw/golden_model.py` and inspect its waveform in `dump.vcd`. | `tb/programs/phase0_basic.s`, `sw/asm.py` |
-| **Phase 1: Pipeline Hazards** | Implement full forwarding (`EX/MEM` & `MEM/WB` → `EX`) with priority, `x0` protection, and 1-cycle load-use stalling. Write at least 5 directed `.s` hazard tests. | `rtl/hazard_unit.sv`, `rtl/core_top.sv` |
-| **Phase 2: Exceptions & Branch Prediction** | Add RV32I branches (`BEQ/BNE/BLT/BGE/BLTU/BGEU`), precise exceptions (`ECALL`, illegal instruction, misaligned load/store) with pipeline flush & handler redirect, and upgrade static not-taken prediction to a **2-bit saturating-counter BHT + BTB**. Measure static vs. dynamic CPI and misprediction rate. | `rtl/branch_predictor.sv`, `rtl/id_stage.sv`, `rtl/ex_stage.sv`, `rtl/core_top.sv` |
-| **Phase 3: Memory Hierarchy** | Insert a direct-mapped or 2-way set-associative **cache** and a 4–8 entry **TLB** (with single-level page table walk) in front of memory. Measure cache/TLB hit rates and CPI impact on locality traces. | `rtl/cache.sv`, `rtl/tlb.sv`, `rtl/if_stage.sv`, `rtl/mem_stage.sv` |
-| **Bonus: Assertions & Coverage *(Optional)*** | Add Verilator-compatible assertions (`assert`) for at least 4 pipeline invariants (e.g., no double-retirement, no forwarding from squashed slots, bounded exception redirect) and functional coverage points (`cover` / `--coverage`) across hazards, branches, exceptions, and cache/TLB events. | `rtl/core_top.sv`, `tb/tb_core.sv` |
+> Based on the starter skeleton from [`helmenier-cufe-fa26/eecg341-rv32i-core`](https://github.com/helmenier-cufe-fa26/eecg341-rv32i-core).
 
 ---
 
-## 2. Repository Layout
+## Table of Contents
 
-```text
-rv32i-core/
+1. [Installation & Environment Setup](#1-installation--environment-setup)
+2. [Getting the Project & Opening It in VS Code](#2-getting-the-project--opening-it-in-vs-code)
+3. [Building, Running & Testing](#3-building-running--testing)
+4. [Viewing Waveforms](#4-viewing-waveforms)
+5. [Git Workflow](#5-git-workflow)
+6. [Repository Layout](#6-repository-layout)
+
+---
+
+## Overview
+
+Each of the five pipeline stages lives in its own module under `rtl/`. Designs are verified by running assembly programs on both the Verilator RTL simulation and a Python reference model, then diffing their retirement traces.
+
+```
+ ┌────┐   ┌────┐   ┌────┐   ┌─────┐   ┌────┐
+ │ IF │ → │ ID │ → │ EX │ → │ MEM │ → │ WB │
+ └────┘   └────┘   └────┘   └─────┘   └────┘
+ fetch    decode   ALU +    data      register
+          + imm    forward  memory    writeback
+```
+
+**Verification flow:** `.s` program → `sw/asm.py` → `.hex` → Verilator RTL (`retire_log.txt`, `dump.vcd`) ⇄ `sw/golden_model.py` (`golden_log.txt`) → trace diff → **PASS / FAIL**.
+
+<!-- Phase sections (Phase 0–3, Bonus) are added below as each phase is completed. -->
+
+---
+
+## 1. Installation & Environment Setup
+
+Development is done in **Ubuntu 24.04** (WSL 2 on Windows, or native Linux). Older releases such as 22.04 ship Verilator 4.x, which does not support `--binary --timing`.
+
+### 1.1 Required tools
+
+| Tool | Purpose | Requirement |
+| ---- | ------- | ----------- |
+| **Ubuntu 24.04** (WSL 2 or native) | Development environment | Required |
+| **Verilator** | Compiles and simulates SystemVerilog | **5.0+** |
+| **g++ / build-essential** | Builds the generated C++ model | GCC 11+ (C++20) |
+| **GNU Make** | Runs build and test targets | Required |
+| **Python 3** | Assembler, golden model, test runner | 3.8+ |
+| **Git** | Version control | Required |
+| **GitHub CLI (`gh`)** | GitHub authentication | Recommended |
+| **Visual Studio Code** | Editor (runs on Windows, connects to WSL) | Recommended |
+| **GTKWave** or **WaveTrace** | Waveform viewing | One of them |
+
+### 1.2 Install Ubuntu 24.04 on WSL (Windows only)
+
+In **PowerShell as Administrator**:
+
+```powershell
+wsl --install -d Ubuntu-24.04
+wsl -l -v                    # VERSION must be 2 (else: wsl --set-version Ubuntu-24.04 2)
+```
+
+Reboot if prompted, then open **Ubuntu 24.04** from the Start Menu and create your Linux username and password.
+
+### 1.3 Install and verify the toolchain
+
+In the Ubuntu terminal:
+
+```bash
+sudo apt update
+sudo apt install -y verilator build-essential make git python3 gtkwave gh
+
+verilator --version          # must report 5.0 or higher (e.g. 5.020)
+g++ --version                # GCC 11 or higher
+make --version && python3 --version && git --version
+```
+
+### 1.4 Configure Git
+
+Use the **same email** as your GitHub account so commits are attributed to you:
+
+```bash
+git config --global user.name  "Your Full Name"
+git config --global user.email "your-github-email@example.com"
+git config --global init.defaultBranch main
+git config --global pull.rebase true
+```
+
+### 1.5 Authenticate with GitHub
+
+GitHub no longer accepts passwords for Git operations. Log in once with the GitHub CLI:
+
+```bash
+gh auth login        # GitHub.com → HTTPS → Yes (authenticate Git) → Login with a web browser
+gh auth status       # verify
+```
+
+Copy the one-time code, open <https://github.com/login/device>, paste it, and approve.
+
+> If the terminal prints `xdg-open ... not found`, ignore it and open the URL manually in your Windows browser.
+
+### 1.6 Install VS Code and extensions
+
+Install **VS Code on Windows** (not inside WSL), then install these extensions (`Ctrl+Shift+X`):
+
+| Extension | Publisher | Purpose |
+| --------- | --------- | ------- |
+| **WSL** | Microsoft | Edit files inside Ubuntu |
+| **Verilog-HDL/SystemVerilog/Bluespec SystemVerilog** | `mshr-h` | Syntax highlighting and autocomplete |
+| **WaveTrace** | `wavetrace` | View `dump.vcd` inside VS Code |
+
+> After connecting to WSL, any extension showing **Install in WSL: Ubuntu-24.04** must be installed there too (WaveTrace and the SystemVerilog extension). Then run **Developer: Reload Window** (`Ctrl+Shift+P`).
+
+---
+
+## 2. Getting the Project & Opening It in VS Code
+
+### 2.1 Clone the repository
+
+Always work in the **Linux filesystem** (`~`), never under `/mnt/c/...`; it is faster and avoids line-ending and permission problems. The repository owner must first add you as a **Collaborator** (*Settings → Collaborators*).
+
+```bash
+mkdir -p ~/eecg341 && cd ~/eecg341
+git clone https://github.com/ebrahimedress05/RV32I-5Stage-Pipeline.git
+cd RV32I-5Stage-Pipeline
+```
+
+The instructor's repository is connected as `upstream` (owner only). Check, add if missing, and pull updates with:
+
+```bash
+git remote -v                # expect origin and upstream
+git remote add upstream https://github.com/helmenier-cufe-fa26/eecg341-rv32i-core.git
+git fetch upstream
+git merge upstream/main
+```
+
+### 2.2 Open the project in VS Code (connected to WSL)
+
+| Option | Steps |
+| ------ | ----- |
+| **A (recommended)** | In the Ubuntu terminal: `cd ~/eecg341/RV32I-5Stage-Pipeline && code .` |
+| **B** | `Ctrl+Shift+P` → **WSL: Connect to WSL** → **File → Open Folder** → `/home/<your-user>/eecg341/RV32I-5Stage-Pipeline` |
+| **C** | **File → Open Recent** → pick the entry marked `[WSL: Ubuntu-24.04]` |
+
+Confirm that the bottom-left corner shows **`WSL: Ubuntu-24.04`**. Open the integrated terminal with `` Ctrl+` ``; it should be a `bash` prompt inside Ubuntu.
+
+---
+
+## 3. Building, Running & Testing
+
+Run all commands from the repository root.
+
+| Command | Description |
+| ------- | ----------- |
+| `make test` | Build the RTL and run the default test (`tb/programs/sample_hazards.s`) |
+| `make test PROGRAM=tb/programs/<name>.s` | Assemble, simulate, and verify any assembly program |
+| `make clean` | Remove generated build files and waveforms |
+
+`make test` runs `sw/run_test.py`, which:
+
+1. Assembles the `.s` file into a `.hex` program (`sw/asm.py`).
+2. Builds and runs the Verilator simulation, producing `retire_log.txt` and `dump.vcd`.
+3. Runs the reference simulator (`sw/golden_model.py`), producing `golden_log.txt`.
+4. Diffs the two logs and prints **`PASS`** or **`FAIL`**.
+
+**Writing your own test:** create a `.s` file in `tb/programs/`, end it with `ebreak`, then run `make test PROGRAM=tb/programs/<name>.s`.
+
+---
+
+## 4. Viewing Waveforms
+
+Every simulation writes **`dump.vcd`** to the repository root.
+
+### 4.1 WaveTrace (inside VS Code)
+
+1. Run `make test`.
+2. In the **Explorer** (`Ctrl+Shift+E`), double-click **`dump.vcd`**.
+3. Click **Add Signals**, expand the top-level testbench module, select signals, and confirm.
+4. Click **Zoom Fit** (bottom toolbar) to fit the simulation on screen.
+5. After re-running `make test`, click **Refresh** in WaveTrace to reload the file.
+
+> WaveTrace is free for up to **8 unique signals**. Use GTKWave for larger views.
+
+### 4.2 GTKWave (external viewer)
+
+```bash
+gtkwave dump.vcd
+```
+
+Select the module in the **SST** panel, select signals, click **Append** (or **Insert**), then **Zoom Fit**. GTKWave needs a display and works out of the box on **Windows 11 (WSLg)**. If you see `cannot open display`, run `wsl --update` then `wsl --shutdown` in PowerShell, or use WaveTrace.
+
+---
+
+## 5. Git Workflow
+
+**Never commit directly to `main`.** Every change goes through a branch and a Pull Request reviewed by at least one teammate.
+
+```bash
+git checkout main && git pull                  # start from the latest main
+git checkout -b <branch-name>                  # one branch per task
+# ... edit, then verify ...
+make test
+git add <file>                                 # stage only the files you changed
+git commit -m "<message>"
+git pull --rebase origin main                  # sync before pushing
+git push -u origin <branch-name>               # then open a Pull Request
+```
+
+**Rules**
+
+- Run `make test` before every push.
+- Do not commit generated files (`obj_dir/`, `dump.vcd`, `*.log`); `.gitignore` covers them.
+- Assign each file to one owner at a time. `rtl/core_top.sv` is shared, so coordinate edits on it.
+- Log every use of AI tools in `docs/ai_log.md` as you go (prompt, output, how it was verified); it is required in the final report.
+
+---
+
+## 6. Repository Layout
+
+```
+.
 ├── rtl/
 │   ├── rv32i_pkg.sv          # Shared enums and ctrl_t struct
 │   ├── regfile.sv            # 32x32 register file (with WB-to-ID bypass)
@@ -35,95 +233,20 @@ rv32i-core/
 │   ├── ex_stage.sv           # Execute + forwarding muxes
 │   ├── mem_stage.sv          # Memory stage
 │   ├── wb_stage.sv           # Writeback stage
-│   ├── hazard_unit.sv        # [Phase 1 STUB]
-│   ├── branch_predictor.sv   # [Phase 2 STUB]
-│   ├── cache.sv              # [Phase 3 STUB]
-│   ├── tlb.sv                # [Phase 3 STUB]
+│   ├── hazard_unit.sv        # Hazard detection and forwarding control
+│   ├── branch_predictor.sv   # Branch prediction
+│   ├── cache.sv              # Cache
+│   ├── tlb.sv                # TLB
 │   └── core_top.sv           # Top-level 5-stage pipeline
 ├── tb/
-│   ├── tb_core.sv            # Verilator testbench (dumps dump.vcd & retire_log.txt)
-│   └── programs/
-│       ├── phase0_basic.s    # [Phase 0 STUB] Write your own hazard-free smoke test
-│       ├── sample_hazards.s  # Phase 1 hazard test (FAILS until hazard_unit is done)
-│       └── sample_branch.s   # Phase 2 loop/branch test (requires Phase 2 RTL)
+│   ├── tb_core.sv            # Verilator testbench (dumps dump.vcd and retire_log.txt)
+│   └── programs/             # Assembly test programs (.s)
 ├── sw/
-│   ├── asm.py                # Standalone RV32I assembler (.s -> .hex)
-│   ├── golden_model.py       # Reference RV32I simulator (Phases 0–3)
-│   └── run_test.py           # Cross-platform assemble + simulate + diff runner
+│   ├── asm.py                # RV32I assembler (.s -> .hex)
+│   ├── golden_model.py       # Reference RV32I simulator
+│   └── run_test.py           # Assemble + simulate + diff runner
 ├── docs/
-│   └── report_template.md    # Final report template (cover page, testbenches, AI usage)
-└── Makefile                  # Verilator 5 build & test targets
+│   ├── report_template.md    # Final report template
+│   └── ai_log.md             # AI usage log (team-maintained)
+└── Makefile                  # Verilator 5 build and test targets
 ```
-
----
-
-## 3. Environment Setup
-
-Use the same **Verilator 5.0+** environment verified during the Full Adder warm-up, plus **Python 3**:
-
-* **Recommended (WSL Ubuntu 24.04 / Native Linux):**
-  ```bash
-  sudo apt update
-  sudo apt install -y verilator build-essential make git python3 gtkwave
-  ```
-* **Windows without WSL (MSYS2 UCRT64 terminal):**
-  ```bash
-  pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-verilator mingw-w64-ucrt-x86_64-gcc make git mingw-w64-ucrt-x86_64-python
-  ```
-* **macOS:**
-  ```bash
-  brew install verilator make git python
-  ```
-
----
-
-## 4. Writing & Running Tests
-
-### Step 1: Complete Phase 0 (Your Own Hazard-Free Smoke Test)
-Open `tb/programs/phase0_basic.s` and write a simple RV32I program with **no data hazards, no branches, and no exceptions** (keep at least 3 independent instructions or `nop`s between any register write and a subsequent read, and end with `ebreak`). Then run:
-```bash
-make test PROGRAM=tb/programs/phase0_basic.s
-```
-Your program should compile cleanly and print **`PASS`** on the unmodified starter RTL, confirming you understand the datapath, assembler, and golden-model verification flow.
-
-### Step 2: Run the Phase 1 Hazard Test
-Next, run the default test target (`tb/programs/sample_hazards.s`):
-```bash
-make test
-```
-With the unmodified `hazard_unit.sv` stub, `sample_hazards.s` will **FAIL** the trace diff because `x3`, `x4`, `x5`, and `x6` suffer from unresolved RAW and load-use hazards. Once you implement `rtl/hazard_unit.sv`, `make test` should print **`PASS`**.
-
-### Step 3: Run Any Custom Assembly Program
-Write a `.s` file in `tb/programs/` ending with `ebreak`, then run:
-```bash
-make test PROGRAM=tb/programs/my_test.s
-```
-`sw/run_test.py` automatically assembles `.s` → `.hex`, runs your Verilator RTL simulation, runs `sw/golden_model.py`, and diffs `retire_log.txt` against `golden_log.txt`.
-
-### Inspect Waveforms (Required for Your Demo)
-Every run generates `dump.vcd` in the repository root:
-```bash
-gtkwave dump.vcd
-```
-*(Or click `dump.vcd` inside VS Code using the **WaveTrace** extension.)*
-
----
-
-## 5. Final Submission Guidelines
-
-* **Submission Platform:** Google Classroom
-* **Submission Rule:** **One submission per group** (only one team member submits on behalf of the group; all group members' names and student IDs must be clearly listed on the **cover page** of the PDF report).
-* **Deadline:** **Tuesday, December 22, 2026** — **No late submissions will be accepted.**
-
-Each group must submit the following three items on Google Classroom:
-
-1. **One ZIP Folder Containing All Project Files (`Group<N>_rv32i.zip`):**
-   * Run `make clean` before zipping.
-   * Include all modified `rtl/`, `tb/` (including `phase0_basic.s` and all custom testbenches and `.s`/`.hex` test cases), `sw/`, and `Makefile`.
-2. **Final PDF Report (based on `docs/report_template.md`):**
-   * **Cover Page:** Group number, all team members' full names, student IDs, and individual contributions (plus the demo video link for reference).
-   * **Verification Documentation:** Detailed coverage of **all testbenches and test cases** built to verify Phases 0–3 (and Bonus if attempted), including CPI comparisons (Phase 2), cache/TLB hit-rate measurements (Phase 3), and waveform screenshots.
-   * **Explicit AI Usage Section in Every Phase:** Document the AI tools and prompts used, what was generated, and how your team verified, corrected, or rejected the output against Verilator waveforms and the RV32I specification.
-3. **Link to the Demo Video (~15 minutes):**
-   * Record a clear ~15-minute demo video (e.g., uploaded to Google Drive / YouTube unlisted with view access enabled) running your testbenches in Verilator and walking through `dump.vcd` waveforms verifying baseline execution, hazards, branch prediction & precise exceptions, and cache/TLB behavior.
-   * **Mandatory Participation:** **All group members must present and participate in the demo video**, clearly demonstrating their own individual contribution to the design and verification.
