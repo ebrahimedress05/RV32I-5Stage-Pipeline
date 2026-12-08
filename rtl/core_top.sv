@@ -5,7 +5,12 @@
 // references into the MEM/WB registers (memwb_*_q). Do not
 // rename those signals without updating tb/tb_core.sv.
 // ============================================================
-module core_top import rv32i_pkg::*; (
+module core_top import rv32i_pkg::*; #(
+    parameter int CACHE_SETS  = 16,
+    parameter int CACHE_BLOCK = 16,
+    parameter int CACHE_ASSOC = 1,
+    parameter int MEM_LAT     = 4
+) (
     input logic clk,
     input logic rst_n
 );
@@ -13,14 +18,15 @@ module core_top import rv32i_pkg::*; (
   // ================= IF =================
   logic [31:0] if_pc, if_instr;
   logic        stall_if, stall_id, bubble_ex;
+  logic        mem_stall;
   logic        jump_taken_ex;
   logic [31:0] jump_target_ex;
 
   if_stage if_stage_inst (
       .clk           (clk),
       .rst_n         (rst_n),
-      .stall         (stall_if),
-      .pc_sel_jump   (jump_taken_ex),
+      .stall         (stall_if || mem_stall),
+      .pc_sel_jump   (jump_taken_ex && !mem_stall),
       .pc_jump_target(jump_target_ex),
       .pc_out        (if_pc),
       .instr_out     (if_instr)
@@ -35,6 +41,8 @@ module core_top import rv32i_pkg::*; (
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013; // NOP
+    end else if (mem_stall) begin
+      // Freeze IF/ID during cache miss
     end else if (jump_taken_ex) begin
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
@@ -87,6 +95,12 @@ module core_top import rv32i_pkg::*; (
       idex_rs1_addr_q <= 5'd0;
       idex_rs2_addr_q <= 5'd0;
       idex_rd_addr_q  <= 5'd0;
+    end else if (mem_stall) begin
+      // Hold ID/EX steady, but capture any retiring MEM/WB value before WB bubbles out
+      if (wb_rd_we && (wb_rd_addr != 5'd0)) begin
+        if (idex_rs1_addr_q == wb_rd_addr) idex_rs1_q <= wb_rd_data;
+        if (idex_rs2_addr_q == wb_rd_addr) idex_rs2_q <= wb_rd_data;
+      end
     end else if (jump_taken_ex || bubble_ex) begin
       idex_valid_q    <= 1'b0;
       idex_ctrl_q     <= '0;
@@ -148,7 +162,7 @@ module core_top import rv32i_pkg::*; (
       exmem_store_data_q <= 32'd0;
       exmem_pc4_q        <= 32'd0;
       exmem_rd_addr_q    <= 5'd0;
-    end else begin
+    end else if (!mem_stall) begin
       exmem_valid_q      <= idex_valid_q;
       exmem_ctrl_q       <= idex_ctrl_q;
       exmem_alu_result_q <= ex_alu_result;
@@ -161,13 +175,20 @@ module core_top import rv32i_pkg::*; (
   // ================= MEM =================
   logic [31:0] mem_rdata;
 
-  mem_stage mem_stage_inst (
+  mem_stage #(
+      .CACHE_SETS (CACHE_SETS),
+      .CACHE_BLOCK(CACHE_BLOCK),
+      .CACHE_ASSOC(CACHE_ASSOC),
+      .MEM_LAT    (MEM_LAT)
+  ) mem_stage_inst (
       .clk       (clk),
+      .rst_n     (rst_n),
       .valid     (exmem_valid_q),
       .ctrl      (exmem_ctrl_q),
       .alu_result(exmem_alu_result_q),
       .store_data(exmem_store_data_q),
-      .mem_rdata (mem_rdata)
+      .mem_rdata (mem_rdata),
+      .mem_stall (mem_stall)
   );
 
   // ============== MEM/WB register ==============
@@ -187,6 +208,10 @@ module core_top import rv32i_pkg::*; (
       memwb_rd_addr_q     <= 5'd0;
       memwb_store_addr_q  <= 32'd0;
       memwb_store_data_q  <= 32'd0;
+    end else if (mem_stall) begin
+      // Drain WB into a bubble so tb_core does not double-retire instructions
+      memwb_valid_q       <= 1'b0;
+      memwb_ctrl_q        <= '0;
     end else begin
       memwb_valid_q       <= exmem_valid_q;
       memwb_ctrl_q        <= exmem_ctrl_q;
