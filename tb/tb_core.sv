@@ -1,22 +1,24 @@
 // ============================================================
 // tb_core.sv — Verilator 5+ self-checking testbench harness.
-//
-// Loads a .hex program into instruction memory, dumps waveforms
-// to dump.vcd, writes retirement traces to retire_log.txt, and
-// halts cleanly when EBREAK retires (or after MAX_CYCLES).
-//
-// Log format (matches sw/golden_model.py):
-//   <pc_hex> R <rd_dec> <wdata_hex>          (reg writes, rd != 0)
-//   <pc_hex> M <addr_hex> <data_hex> <size>  (stores)
 // ============================================================
 `timescale 1ns/1ps
 
-module tb_core;
+module tb_core #(
+    parameter int CACHE_SETS  = 16,
+    parameter int CACHE_BLOCK = 16,
+    parameter int CACHE_ASSOC = 1,
+    parameter int MEM_LAT     = 4
+);
 
   logic clk   = 1'b0;
   logic rst_n = 1'b0;
 
-  core_top dut (
+  core_top #(
+      .CACHE_SETS (CACHE_SETS),
+      .CACHE_BLOCK(CACHE_BLOCK),
+      .CACHE_ASSOC(CACHE_ASSOC),
+      .MEM_LAT    (MEM_LAT)
+  ) dut (
       .clk  (clk),
       .rst_n(rst_n)
   );
@@ -26,7 +28,8 @@ module tb_core;
   integer trace_fd;
   string  program_hex;
   int     max_cycles;
-  int     cycle_count = 0;
+  int     cycle_count    = 0;
+  int     retired_instrs = 0;
 
   initial begin
     if (!$value$plusargs("PROGRAM=%s", program_hex))
@@ -63,20 +66,40 @@ module tb_core;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      // Held in reset: no trace logging
+      retired_instrs <= 0;
     end else if (dut.memwb_valid_q) begin
       if (dut.memwb_ctrl_q.is_ebreak) begin
+        int hits, misses, stalls, total_acc, total_ret;
+        real hit_rate, cpi_actual, cpi_base, cpi_impact;
+
+        hits       = int'(dut.mem_stage_inst.cache_inst.hit_count);
+        misses     = int'(dut.mem_stage_inst.cache_inst.miss_count);
+        stalls     = int'(dut.mem_stage_inst.cache_inst.stall_cycles);
+        total_acc  = hits + misses;
+        total_ret  = retired_instrs + 1;
+        hit_rate   = (total_acc > 0) ? (100.0 * real'(hits) / real'(total_acc)) : 0.0;
+        cpi_actual = real'(cycle_count) / real'(total_ret);
+        cpi_base   = real'(cycle_count - stalls) / real'(total_ret);
+        cpi_impact = real'(stalls) / real'(total_ret);
+
         $fclose(trace_fd);
         $display("tb_core: EBREAK retired at PC=0x%08h after %0d cycles (%s)",
                  retire_pc, cycle_count, program_hex);
+        $display("[PHASE3 STATS | SETS=%0d BLOCK=%0dB ASSOC=%0d] Hits=%0d Misses=%0d HitRate=%0.1f%% | StallCycles=%0d | Retired=%0d | CPI=%0.2f (Base=%0.2f, DeltaCPI=+%0.2f)",
+                 CACHE_SETS, CACHE_BLOCK, CACHE_ASSOC,
+                 hits, misses, hit_rate, stalls, total_ret,
+                 cpi_actual, cpi_base, cpi_impact);
         $finish;
-      end else if (dut.memwb_ctrl_q.reg_write && (dut.memwb_rd_addr_q != 5'd0)) begin
-        $fdisplay(trace_fd, "%08h R %0d %08h",
-                  retire_pc, dut.memwb_rd_addr_q, dut.memwb_wb_data_q);
-      end else if (dut.memwb_ctrl_q.mem_write) begin
-        $fdisplay(trace_fd, "%08h M %08h %08h %0d",
-                  retire_pc, dut.memwb_store_addr_q, dut.memwb_store_data_q,
-                  dut.memwb_ctrl_q.mem_size);
+      end else begin
+        retired_instrs <= retired_instrs + 1;
+        if (dut.memwb_ctrl_q.reg_write && (dut.memwb_rd_addr_q != 5'd0)) begin
+          $fdisplay(trace_fd, "%08h R %0d %08h",
+                    retire_pc, dut.memwb_rd_addr_q, dut.memwb_wb_data_q);
+        end else if (dut.memwb_ctrl_q.mem_write) begin
+          $fdisplay(trace_fd, "%08h M %08h %08h %0d",
+                    retire_pc, dut.memwb_store_addr_q, dut.memwb_store_data_q,
+                    dut.memwb_ctrl_q.mem_size);
+        end
       end
     end
   end
