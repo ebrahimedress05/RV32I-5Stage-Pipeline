@@ -171,6 +171,20 @@ module id_stage import rv32i_pkg::*; (
         imm = imm_i;
       end
 
+      7'b1100011: begin // Branches: BEQ/BNE/BLT/BGE/BLTU/BGEU
+        if (funct3 == 3'b010 || funct3 == 3'b011) begin
+          ctrl.illegal = 1'b1;           // unused funct3 encodings
+        end else begin
+          ctrl.is_branch     = 1'b1;
+          ctrl.branch_funct3 = funct3;
+          ctrl.opa_sel       = OP_A_PC;  // PC-relative; NOT the default OP_A_RS1
+          ctrl.opb_sel       = OP_B_RS2; // ALU result unused for branches
+          ctrl.alu_op        = ALU_ADD;
+          imm                = imm_b;
+          // reg_write, mem_read, mem_write stay 0 from ctrl = '0
+        end
+      end
+
       7'b1110011: begin // SYSTEM (EBREAK = halt; ECALL arrives in Phase 2)
         if (instr == 32'h0010_0073) begin
           ctrl.is_ebreak = 1'b1;
@@ -183,8 +197,6 @@ module id_stage import rv32i_pkg::*; (
       end
 
       default: begin
-        // Phase 2: Add 7'b1100011 (Branches: BEQ/BNE/BLT/BGE/BLTU/BGEU)
-        // using imm_b, ctrl.is_branch = 1'b1, and ctrl.branch_funct3 = funct3.
         ctrl.illegal = 1'b1;
       end
     endcase

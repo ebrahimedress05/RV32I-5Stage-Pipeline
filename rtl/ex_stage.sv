@@ -53,13 +53,36 @@ module ex_stage import rv32i_pkg::*; (
       .result(alu_result)
   );
 
-  // JAL target  = PC + imm
-  // JALR target = (rs1 + imm) & ~1
-  // Phase 2: Add branch comparator using rs1_fwd, rs2_fwd, ctrl.branch_funct3
+  // ---------------- Branch comparator (Phase 2) ----------------
+  // Uses the FORWARDED operands, never the raw ID/EX values.
+  logic        branch_cond;    // condition result (valid only if is_branch)
+  logic        branch_taken;   // branch resolved taken
+  logic [31:0] branch_target;  // PC + imm_b (decode puts imm_b on `imm`)
+
   always_comb begin
-    jump_taken = ctrl.is_jump;
-    if (ctrl.opa_sel == OP_A_RS1) jump_target = (rs1_fwd + imm) & ~32'd1;
-    else                          jump_target = pc + imm;
+    unique case (ctrl.branch_funct3)
+      3'b000:  branch_cond = (rs1_fwd == rs2_fwd);                    // BEQ
+      3'b001:  branch_cond = (rs1_fwd != rs2_fwd);                    // BNE
+      3'b100:  branch_cond = ($signed(rs1_fwd) <  $signed(rs2_fwd));  // BLT
+      3'b101:  branch_cond = ($signed(rs1_fwd) >= $signed(rs2_fwd));  // BGE
+      3'b110:  branch_cond = (rs1_fwd <  rs2_fwd);                    // BLTU
+      3'b111:  branch_cond = (rs1_fwd >= rs2_fwd);                    // BGEU
+      default: branch_cond = 1'b0;
+    endcase
   end
 
+  assign branch_taken  = ctrl.is_branch && branch_cond;
+  assign branch_target = pc + imm;
+
+  // ---------------- Redirect (taken + target pair) ----------------
+  // JAL    target = PC + imm
+  // JALR   target = (rs1 + imm) & ~1
+  // Branch target = PC + imm_b, redirect only when taken
+  always_comb begin
+    jump_taken = ctrl.is_jump || branch_taken;
+
+    if (ctrl.is_branch)                jump_target = branch_target;
+    else if (ctrl.opa_sel == OP_A_RS1) jump_target = (rs1_fwd + imm) & ~32'd1;
+    else                               jump_target = pc + imm;
+  end
 endmodule : ex_stage
