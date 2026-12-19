@@ -1,0 +1,33 @@
+[*]
+[*] GTKWave save file — Phase 3 TLB 4-entry / 256B page LRU eviction
+[*] Generate VCD: make test PROGRAM=tb/programs/phase3_tlb_evict.s TLB_ENTRIES=4 TLB_PAGE_BITS=8
+[*] Open: gtkwave dump.vcd WFs/Phase_3/tlb_evict.gtkw
+[*]
+[dumpfile] "dump.vcd"
+[timestart] 0
+[size] 1440 800
+[pos] -1 -1
+*-18.000000 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+@28
+TOP.tb_core.dut.clk
+TOP.tb_core.dut.mem_stage_inst.req_valid
+@22
+TOP.tb_core.dut.mem_stage_inst.alu_result[31:0]
+@28
+TOP.tb_core.dut.mem_stage_inst.tlb_hit
+TOP.tb_core.dut.mem_stage_inst.ptw_active_q
+@22
+TOP.tb_core.dut.mem_stage_inst.ptw_cnt_q[31:0]
+@28
+TOP.tb_core.dut.mem_stage_inst.tlb_refill_en
+@22
+TOP.tb_core.dut.mem_stage_inst.tlb_refill_vpn[23:0]
+TOP.tb_core.dut.mem_stage_inst.paddr[31:0]
+@28
+TOP.tb_core.dut.mem_stall
+@22
+TOP.tb_core.dut.mem_stage_inst.tlb_hit_count[31:0]
+TOP.tb_core.dut.mem_stage_inst.tlb_miss_count[31:0]
+TOP.tb_core.dut.mem_stage_inst.tlb_stall_cycles[31:0]
+[pattern_trace] 1
+[pattern_trace] 0
