@@ -68,7 +68,7 @@ module ex_stage import rv32i_pkg::*; (
       endcase
     end
   end
-  
+
   // ---------------- Branch comparator (Phase 2) ----------------
   // Uses the FORWARDED operands, never the raw ID/EX values.
   logic        branch_cond;    // condition result (valid only if is_branch)
