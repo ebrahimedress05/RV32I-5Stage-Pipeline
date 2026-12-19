@@ -27,6 +27,9 @@ module mem_stage import rv32i_pkg::*; #(
     if (MEM_LAT < 1) begin : gen_bad_mem_lat
       $fatal(1, "mem_stage: MEM_LAT (%0d) must be >= 1", MEM_LAT);
     end
+    if (PTW_LAT < 1) begin : gen_bad_ptw_lat
+      $fatal(1, "mem_stage: PTW_LAT (%0d) must be >= 1", PTW_LAT);
+    end
   endgenerate
 
   // CPU-side memory request

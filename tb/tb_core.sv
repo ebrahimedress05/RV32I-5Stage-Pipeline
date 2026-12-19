@@ -47,6 +47,8 @@ module tb_core #(
 
   initial begin
     if (!$value$plusargs("PROGRAM=%s", program_hex))
+      // Note: .hex files are no longer tracked; run via `make test` or `sw/run_test.py`
+      // (which auto-assembles .s -> .hex and passes +PROGRAM=...).
       program_hex = "tb/programs/sample_hazards.hex";
     if (!$value$plusargs("MAX_CYCLES=%d", max_cycles))
       max_cycles = 1000;
