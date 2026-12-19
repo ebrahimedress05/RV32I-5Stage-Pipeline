@@ -176,8 +176,9 @@ module core_top import rv32i_pkg::*; #(
   logic [31:0] exmem_alu_result_q, exmem_pc4_q, exmem_fwd_data, memwb_wb_data_q;
   ctrl_t       exmem_ctrl_q;
 
-  // Update predictor once per resolved conditional branch (not during mem_stall)
-  assign bp_update_en = idex_valid_q && idex_ctrl_q.is_branch && !mem_stall;
+  // Update predictor once per resolved non-trapping conditional branch (not during mem_stall)
+  assign bp_update_en = idex_valid_q && idex_ctrl_q.is_branch
+                        && !trap_ex && !fetch_misaligned_ex && !mem_stall;
 
   // Forward PC+4 for JAL/JALR, otherwise ALU result
   assign exmem_fwd_data = (exmem_ctrl_q.wb_sel == WB_PC4) ? exmem_pc4_q : exmem_alu_result_q;
@@ -242,11 +243,15 @@ module core_top import rv32i_pkg::*; #(
 
   // A taken jump/branch to a non word-aligned target: the jump itself retires
   // (it is NOT killed like trap_ex), but the fetch of the target traps, so the
-  // PC goes to the handler. Matches golden_model.fetch().
+  // PC goes to the handler. Check actual taken transfer, NOT jump_taken_ex
+  // (which is 0 when the BTB predicted a taken branch correctly).
   logic fetch_misaligned_ex;
-  assign fetch_misaligned_ex = jump_taken_ex && (jump_target_ex[1:0] != 2'b00);
+  assign fetch_misaligned_ex = idex_valid_q && (
+      (idex_ctrl_q.is_jump && (jump_target_ex[1:0] != 2'b00)) ||
+      (ex_branch_taken     && (ex_branch_target[1:0] != 2'b00))
+  );
 
-  assign redirect_ex    = jump_taken_ex || trap_ex;
+  assign redirect_ex    = jump_taken_ex || trap_ex || fetch_misaligned_ex;
   assign redirect_pc_ex = (trap_ex || fetch_misaligned_ex) ? TRAP_VECTOR : jump_target_ex;
 
   // ---------------- Trap state (internal, no CSR instructions) ----------------
@@ -271,7 +276,7 @@ module core_top import rv32i_pkg::*; #(
       mepc_q   <= 32'd0;
       mcause_q <= 32'd0;
     end else if (trap_taken_ex) begin
-      mepc_q   <= trap_ex ? idex_pc_q : jump_target_ex;  // faulting address
+      mepc_q   <= trap_ex ? idex_pc_q : (ex_branch_taken ? ex_branch_target : jump_target_ex);  // faulting address
       mcause_q <= exc_cause_ex;
     end
   end
