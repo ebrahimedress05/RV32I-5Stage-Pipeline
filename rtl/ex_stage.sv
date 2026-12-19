@@ -20,7 +20,8 @@ module ex_stage import rv32i_pkg::*; (
     output logic [31:0] alu_result,
     output logic [31:0] store_data,
     output logic [31:0] jump_target,
-    output logic        jump_taken
+    output logic        jump_taken,
+    output logic        misaligned   // load/store address not aligned to its size
 );
 
   logic [31:0] rs1_fwd, rs2_fwd;
@@ -53,6 +54,21 @@ module ex_stage import rv32i_pkg::*; (
       .result(alu_result)
   );
 
+  // ---------------- Misaligned load/store detection ----------------
+  // alu_result is the effective address (rs1_fwd + imm), already forwarded.
+  // Halfword needs addr[0] == 0, word needs addr[1:0] == 0, byte is always OK.
+  // This MUST be known in EX: the cache is written in MEM, one stage later.
+  always_comb begin
+    misaligned = 1'b0;
+    if (ctrl.mem_read || ctrl.mem_write) begin
+      unique case (ctrl.mem_size)
+        2'b01:   misaligned = alu_result[0];
+        2'b10:   misaligned = |alu_result[1:0];
+        default: misaligned = 1'b0;
+      endcase
+    end
+  end
+  
   // ---------------- Branch comparator (Phase 2) ----------------
   // Uses the FORWARDED operands, never the raw ID/EX values.
   logic        branch_cond;    // condition result (valid only if is_branch)

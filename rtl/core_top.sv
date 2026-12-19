@@ -22,6 +22,7 @@ module core_top import rv32i_pkg::*; #(
   logic        mem_stall;
   logic        jump_taken_ex;
   logic        trap_ex;        // exception on the instruction currently in EX
+  logic        ex_misaligned;  // load/store address misaligned (from ex_stage)  
   logic        redirect_ex;    // PC must change: jump/branch taken OR trap
   logic [31:0] redirect_pc_ex; // where the PC goes (jump target or trap vector)
   logic [31:0] jump_target_ex;
@@ -150,13 +151,14 @@ module core_top import rv32i_pkg::*; #(
       .alu_result    (ex_alu_result),
       .store_data    (ex_store_data),
       .jump_target   (jump_target_ex),
-      .jump_taken    (jump_taken_ex)
+      .jump_taken    (jump_taken_ex),
+      .misaligned    (ex_misaligned)
   );
 
   // ---------------- Precise exceptions (taken in EX) ----------------
   // illegal / ecall are flagged by id_stage and travel in idex_ctrl_q.
   // A flushed (wrong-path) instruction has ctrl = '0, so it can never trap.
-  assign trap_ex        = idex_valid_q && (idex_ctrl_q.illegal || idex_ctrl_q.is_ecall);
+  assign trap_ex        = idex_valid_q && (idex_ctrl_q.illegal || idex_ctrl_q.is_ecall || ex_misaligned);
   assign redirect_ex    = jump_taken_ex || trap_ex;
   assign redirect_pc_ex = trap_ex ? TRAP_VECTOR : jump_target_ex; 
 
