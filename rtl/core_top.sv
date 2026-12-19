@@ -10,7 +10,9 @@ module core_top import rv32i_pkg::*; #(
     parameter int CACHE_BLOCK = 16,
     parameter int CACHE_ASSOC = 1,
     parameter int MEM_LAT     = 4,
-    parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100  // must match sw/run_test.py
+    parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100, // must match sw/run_test.py
+    parameter int BP_ENTRIES  = 64,
+    parameter int BP_DYNAMIC  = 1
 ) (
     input logic clk,
     input logic rst_n
@@ -27,12 +29,22 @@ module core_top import rv32i_pkg::*; #(
   logic [31:0] redirect_pc_ex; // where the PC goes (jump target or trap vector)
   logic [31:0] jump_target_ex;
 
+  // Branch predictor wires
+  logic        if_pred_taken;
+  logic [31:0] if_pred_target;
+  logic        bp_update_en;
+  logic        ex_branch_taken;
+  logic [31:0] ex_branch_target;
+  logic        ex_branch_mispred;
+
   if_stage if_stage_inst (
       .clk           (clk),
       .rst_n         (rst_n),
       .stall         (stall_if || mem_stall),
       .pc_sel_jump   (redirect_ex && !mem_stall),
       .pc_jump_target(redirect_pc_ex),
+      .pred_taken    (if_pred_taken),
+      .pred_target   (if_pred_target),
       .pc_out        (if_pc),
       .instr_out     (if_instr)
   );
@@ -40,22 +52,30 @@ module core_top import rv32i_pkg::*; #(
   // ============== IF/ID register ==============
   logic        ifid_valid_q;
   logic [31:0] ifid_pc_q, ifid_instr_q;
+  logic        ifid_pred_taken_q;
+  logic [31:0] ifid_pred_target_q;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      ifid_valid_q <= 1'b0;
-      ifid_pc_q    <= 32'd0;
-      ifid_instr_q <= 32'h0000_0013; // NOP
+      ifid_valid_q       <= 1'b0;
+      ifid_pc_q          <= 32'd0;
+      ifid_instr_q       <= 32'h0000_0013; // NOP
+      ifid_pred_taken_q  <= 1'b0;
+      ifid_pred_target_q <= 32'd0;
     end else if (mem_stall) begin
       // Freeze IF/ID during cache miss
     end else if (redirect_ex) begin
-      ifid_valid_q <= 1'b0;
-      ifid_pc_q    <= 32'd0;
-      ifid_instr_q <= 32'h0000_0013;
+      ifid_valid_q       <= 1'b0;
+      ifid_pc_q          <= 32'd0;
+      ifid_instr_q       <= 32'h0000_0013;
+      ifid_pred_taken_q  <= 1'b0;
+      ifid_pred_target_q <= 32'd0;
     end else if (!stall_id) begin
-      ifid_valid_q <= 1'b1;
-      ifid_pc_q    <= if_pc;
-      ifid_instr_q <= if_instr;
+      ifid_valid_q       <= 1'b1;
+      ifid_pc_q          <= if_pc;
+      ifid_instr_q       <= if_instr;
+      ifid_pred_taken_q  <= if_pred_taken;
+      ifid_pred_target_q <= if_pred_target;
     end
   end
 
@@ -98,19 +118,23 @@ module core_top import rv32i_pkg::*; #(
   logic [4:0]  idex_rs1_addr_q, idex_rs2_addr_q, idex_rd_addr_q;
   ctrl_t       idex_ctrl_q;
   logic [3:0]  idex_exc_cause_q;   // cause tag travelling with the instruction
+  logic        idex_pred_taken_q;
+  logic [31:0] idex_pred_target_q;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      idex_valid_q     <= 1'b0;
-      idex_ctrl_q      <= '0;
-      idex_exc_cause_q <= 4'd0;
-      idex_pc_q        <= 32'd0;
-      idex_rs1_q       <= 32'd0;
-      idex_rs2_q       <= 32'd0;
-      idex_imm_q       <= 32'd0;
-      idex_rs1_addr_q  <= 5'd0;
-      idex_rs2_addr_q  <= 5'd0;
-      idex_rd_addr_q   <= 5'd0;
+      idex_valid_q       <= 1'b0;
+      idex_ctrl_q        <= '0;
+      idex_exc_cause_q   <= 4'd0;
+      idex_pc_q          <= 32'd0;
+      idex_rs1_q         <= 32'd0;
+      idex_rs2_q         <= 32'd0;
+      idex_imm_q         <= 32'd0;
+      idex_rs1_addr_q    <= 5'd0;
+      idex_rs2_addr_q    <= 5'd0;
+      idex_rd_addr_q     <= 5'd0;
+      idex_pred_taken_q  <= 1'b0;
+      idex_pred_target_q <= 32'd0;
     end else if (mem_stall) begin
       // Hold ID/EX steady, but capture any retiring MEM/WB value before WB bubbles out
       if (wb_rd_we && (wb_rd_addr != 5'd0)) begin
@@ -118,27 +142,31 @@ module core_top import rv32i_pkg::*; #(
         if (idex_rs2_addr_q == wb_rd_addr) idex_rs2_q <= wb_rd_data;
       end
     end else if (redirect_ex || bubble_ex) begin
-      idex_valid_q     <= 1'b0;
-      idex_ctrl_q      <= '0;
-      idex_exc_cause_q <= 4'd0;
-      idex_pc_q        <= 32'd0;
-      idex_rs1_q       <= 32'd0;
-      idex_rs2_q       <= 32'd0;
-      idex_imm_q       <= 32'd0;
-      idex_rs1_addr_q  <= 5'd0;
-      idex_rs2_addr_q  <= 5'd0;
-      idex_rd_addr_q   <= 5'd0;
+      idex_valid_q       <= 1'b0;
+      idex_ctrl_q        <= '0;
+      idex_exc_cause_q   <= 4'd0;
+      idex_pc_q          <= 32'd0;
+      idex_rs1_q         <= 32'd0;
+      idex_rs2_q         <= 32'd0;
+      idex_imm_q         <= 32'd0;
+      idex_rs1_addr_q    <= 5'd0;
+      idex_rs2_addr_q    <= 5'd0;
+      idex_rd_addr_q     <= 5'd0;
+      idex_pred_taken_q  <= 1'b0;
+      idex_pred_target_q <= 32'd0;
     end else begin
-      idex_valid_q     <= ifid_valid_q;
-      idex_ctrl_q      <= ifid_valid_q ? id_ctrl : '0;
-      idex_exc_cause_q <= ifid_valid_q ? id_exc_cause : 4'd0;
-      idex_pc_q        <= ifid_pc_q;
-      idex_rs1_q       <= id_rs1_data;
-      idex_rs2_q       <= id_rs2_data;
-      idex_imm_q       <= id_imm;
-      idex_rs1_addr_q  <= id_rs1_addr;
-      idex_rs2_addr_q  <= id_rs2_addr;
-      idex_rd_addr_q   <= id_rd_addr;
+      idex_valid_q       <= ifid_valid_q;
+      idex_ctrl_q        <= ifid_valid_q ? id_ctrl : '0;
+      idex_exc_cause_q   <= ifid_valid_q ? id_exc_cause : 4'd0;
+      idex_pc_q          <= ifid_pc_q;
+      idex_rs1_q         <= id_rs1_data;
+      idex_rs2_q         <= id_rs2_data;
+      idex_imm_q         <= id_imm;
+      idex_rs1_addr_q    <= id_rs1_addr;
+      idex_rs2_addr_q    <= id_rs2_addr;
+      idex_rd_addr_q     <= id_rd_addr;
+      idex_pred_taken_q  <= ifid_valid_q ? ifid_pred_taken_q  : 1'b0;
+      idex_pred_target_q <= ifid_valid_q ? ifid_pred_target_q : 32'd0;
     end
   end
 
@@ -148,25 +176,64 @@ module core_top import rv32i_pkg::*; #(
   logic [31:0] exmem_alu_result_q, exmem_pc4_q, exmem_fwd_data, memwb_wb_data_q;
   ctrl_t       exmem_ctrl_q;
 
+  // Update predictor once per resolved conditional branch (not during mem_stall)
+  assign bp_update_en = idex_valid_q && idex_ctrl_q.is_branch && !mem_stall;
+
   // Forward PC+4 for JAL/JALR, otherwise ALU result
   assign exmem_fwd_data = (exmem_ctrl_q.wb_sel == WB_PC4) ? exmem_pc4_q : exmem_alu_result_q;
 
   ex_stage ex_stage_inst (
-      .ctrl          (idex_ctrl_q),
-      .pc            (idex_pc_q),
-      .rs1_data      (idex_rs1_q),
-      .rs2_data      (idex_rs2_q),
-      .imm           (idex_imm_q),
-      .fwd_a_sel     (fwd_a_sel),
-      .fwd_b_sel     (fwd_b_sel),
-      .fwd_exmem_data(exmem_fwd_data),
-      .fwd_memwb_data(memwb_wb_data_q),
-      .alu_result    (ex_alu_result),
-      .store_data    (ex_store_data),
-      .jump_target   (jump_target_ex),
-      .jump_taken    (jump_taken_ex),
-      .misaligned    (ex_misaligned)
+      .ctrl             (idex_ctrl_q),
+      .pc               (idex_pc_q),
+      .rs1_data         (idex_rs1_q),
+      .rs2_data         (idex_rs2_q),
+      .imm              (idex_imm_q),
+      .fwd_a_sel        (fwd_a_sel),
+      .fwd_b_sel        (fwd_b_sel),
+      .fwd_exmem_data   (exmem_fwd_data),
+      .fwd_memwb_data   (memwb_wb_data_q),
+      .pred_taken       (idex_pred_taken_q),
+      .pred_target      (idex_pred_target_q),
+      .alu_result       (ex_alu_result),
+      .store_data       (ex_store_data),
+      .jump_target      (jump_target_ex),
+      .jump_taken       (jump_taken_ex),
+      .misaligned       (ex_misaligned),
+      .branch_taken_out (ex_branch_taken),
+      .branch_target_out(ex_branch_target),
+      .branch_mispred   (ex_branch_mispred)
   );
+
+  // Branch Predictor (queried in IF, updated in EX)
+  branch_predictor #(
+      .ENTRIES       (BP_ENTRIES),
+      .ENABLE_DYNAMIC(BP_DYNAMIC)
+  ) bp_inst (
+      .clk          (clk),
+      .rst_n        (rst_n),
+      .fetch_pc     (if_pc),
+      .pred_taken   (if_pred_taken),
+      .pred_target  (if_pred_target),
+      .update_en    (bp_update_en),
+      .update_pc    (idex_pc_q),
+      .update_taken (ex_branch_taken),
+      .update_target(ex_branch_target)
+  );
+
+  // Branch predictor performance counters (observed by tb_core)
+  logic [31:0] bp_branch_count;
+  logic [31:0] bp_mispred_count;
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      bp_branch_count  <= 32'd0;
+      bp_mispred_count <= 32'd0;
+    end else if (bp_update_en) begin
+      bp_branch_count <= bp_branch_count + 32'd1;
+      if (ex_branch_mispred)
+        bp_mispred_count <= bp_mispred_count + 32'd1;
+    end
+  end
 
   // ---------------- Precise exceptions (taken in EX) ----------------
   // illegal / ecall are flagged by id_stage and travel in idex_ctrl_q.
@@ -239,7 +306,6 @@ module core_top import rv32i_pkg::*; #(
     if (trap_taken_q)
       $display("TRAP: mepc=0x%08x mcause=%0d", mepc_q, mcause_q);
   end
-
   // ============== EX/MEM register ==============
   logic        exmem_valid_q;
   logic [31:0] exmem_store_data_q;
@@ -347,4 +413,15 @@ module core_top import rv32i_pkg::*; #(
       .bubble_ex      (bubble_ex)
   );
 
+  // Assert pred_taken never reaches EX on a non-branch/non-jump instruction
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      // No check during reset
+    end else if (!mem_stall && idex_valid_q) begin
+      assert (!(idex_pred_taken_q && !idex_ctrl_q.is_branch && !idex_ctrl_q.is_jump))
+        else $fatal(1, "core_top: pred_taken asserted on non-branch/non-jump at PC=0x%08x", idex_pc_q);
+    end
+  end
+
 endmodule : core_top
+
