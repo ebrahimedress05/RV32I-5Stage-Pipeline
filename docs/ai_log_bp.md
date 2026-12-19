@@ -26,7 +26,7 @@ Requested a parameterized SystemVerilog dynamic branch predictor (`rtl/branch_pr
 Requested assembly benchmarks (`tb/programs/phase2_bp_loop.s`, `phase2_bp_nested.s`, `phase2_bp_alternating.s`) using only supported assembler instructions to compare Static Not-Taken vs. Dynamic 2-Bit + BTB CPI, plus GTKWave signal lists and timestamps to capture both 0-cycle hits and loop-exit misprediction recovery.
 
 ### AI Output Summary
-- Generated 3 benchmarks covering steady loops (50 iterations), nested loops (8 × 5), and alternating branch patterns, and ran both modes against `sw/golden_model.py`.
+- Generated 3 benchmarks covering steady loops (50 iterations), nested loops (6 × 8), and alternating branch patterns, and ran both modes against `sw/golden_model.py`.
 - Guided GTKWave inspection of `if_pc`, `if_pred_taken`, `if_pred_target`, `idex_pc_q`, `ex_branch_taken`, `ex_branch_mispred`, `jump_taken_ex`, `bp_branch_count`, and `bp_mispred_count`.
 
 ### Verification Results
