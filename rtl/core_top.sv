@@ -162,6 +162,27 @@ module core_top import rv32i_pkg::*; #(
   assign redirect_ex    = jump_taken_ex || trap_ex;
   assign redirect_pc_ex = trap_ex ? TRAP_VECTOR : jump_target_ex; 
 
+  // ---------------- Trap state (internal, no CSR instructions) ----------------
+  // Saved once, when the trap is actually taken (not while stalled by a cache miss).
+  logic [31:0] mepc_q, mcause_q, exc_cause_ex;
+
+  always_comb begin
+    if      (idex_ctrl_q.illegal)   exc_cause_ex = 32'd2;   // illegal instruction
+    else if (idex_ctrl_q.is_ecall)  exc_cause_ex = 32'd11;  // environment call
+    else if (idex_ctrl_q.mem_write) exc_cause_ex = 32'd6;   // store address misaligned
+    else                            exc_cause_ex = 32'd4;   // load address misaligned
+  end
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      mepc_q   <= 32'd0;
+      mcause_q <= 32'd0;
+    end else if (trap_ex && !mem_stall) begin
+      mepc_q   <= idex_pc_q;
+      mcause_q <= exc_cause_ex;
+    end
+  end
+
   // ============== EX/MEM register ==============
   logic        exmem_valid_q;
   logic [31:0] exmem_store_data_q;
