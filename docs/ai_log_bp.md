@@ -3,6 +3,8 @@
 **Tool:** Gemini (Google), chat interface
 **Task:** Phase 2 — Parameterized 64-entry 2-bit BHT + tagged BTB implementation, pipeline integration (`IF`/`EX`/`core_top`), Static vs. Dynamic CPI benchmarking, waveform verification, and corner-case stress testing.
 
+> **Note on format:** Entries 1–3 below are **abridged summaries** of the AI prompts and outputs (not verbatim transcripts as requested by `README.md`). Before final course submission, the owner of the branch should replace each summarized section with the exact original prompt/reply if required by the rubric.
+
 ---
 
 ## Entry 1: RTL Architecture & Pipeline Integration (`branch_predictor.sv`, `if_stage.sv`, `ex_stage.sv`, `core_top.sv`, `tb_core.sv`)
