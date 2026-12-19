@@ -41,8 +41,11 @@ VFLAGS = --binary --timing --trace --assert -Wall \
          --timescale 1ns/1ps \
          -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
          --top-module $(TOP_MODULE) \
-         -GBP_DYNAMIC=$(BP_DYNAMIC) -GBP_ENTRIES=$(BP_ENTRIES) \
          --Mdir $(BUILD_DIR)
+
+ifeq ($(TOP_MODULE),tb_core)
+  VFLAGS += -GBP_DYNAMIC=$(BP_DYNAMIC) -GBP_ENTRIES=$(BP_ENTRIES)
+endif
 
 .PHONY: all build test assemble clean
 

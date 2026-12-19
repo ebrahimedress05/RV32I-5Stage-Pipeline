@@ -1617,7 +1617,11 @@ All commands were run cleanly (`make clean && make build`, then `make test PROGR
 1. Did you verify `jal` and `jalr` after editing the `jump_taken`/`jump_target` mux in `ex_stage.sv`? Why are there no `jal`/`jalr` tests in `tb/programs/`?
 2. In `phase2_branch_types.s`, `phase2_branch_fwd.s`, and `phase2_branch_stall.s`, why did the forward taken branches only put 1 instruction (`branch+4`) before the target label instead of 2 (`branch+4` and `branch+8`) to test both flushed pipeline stages independently?
 3. Are you planning to remove the Phase 1 `imm_b_phase2_unused` workaround in `id_stage.sv` in this PR?
-```` # AI Usage Log: Phase 2 Dynamic Branch Predictor (2-Bit BHT + Tagged BTB)
+````
+
+---
+
+# AI Usage Log: Phase 2 Dynamic Branch Predictor (2-Bit BHT + Tagged BTB)
 
 See [`docs/ai_log_bp.md`](./ai_log_bp.md) for the complete Phase 2 dynamic branch predictor, CPI benchmarking, waveform verification, and stress-testing AI usage log.
 
