@@ -131,7 +131,7 @@ All runs measured on `main` @ `09bf915` via `make test PROGRAM=tb/programs/<file
 * **Evidence:**
   * Branch Predictor: `WFs/Phase_2/bp_dynamic_hits.png`, `WFs/Phase_2/bp_dynamic_exit_recovery.png`, `Results/phase2_bp_static_PASS.png`, `Results/phase2_bp_dynamic_PASS.png`
   * Exceptions: `WFs/Phase_2/Phase_2_exc_{ecall,cache_miss,store_misaligned,fetch_misaligned}.png`
-  * **Full regression (`main` @ `09bf915`):** **38/38 PASS** across `BP_DYNAMIC=0/1 × BP_ENTRIES=64/4` (`TLB=1`), `BP_DYNAMIC=0/1` (`TLB=0`), and `make test-assoc2` (`CACHE_ASSOC=2`), with **0 Verilator `-Wall` warnings**.
+  * **Full regression (`feat/bonus-assertions-coverage`):** **40/40 PASS** across `BP_DYNAMIC=0/1 × BP_ENTRIES=64/4` (`TLB=1`), `BP_DYNAMIC=0/1` (`TLB=0`), `CACHE_ASSOC=2`, and `ASSERTIONS=0`, with **0 Verilator `-Wall` warnings** (adds `phase1_cov_rv32i_ops.s` and `phase2_exc_illegal_funct3.s` on top of the 38-test `main` @ `09bf915` baseline).
 
 ### 2.3 Explicit AI Usage (Phase 2)
 * **Branch Prediction:** Gemini (Google) — see `docs/ai_log_bp.md` *(note: Entries 1–3 are abridged summaries; `TODO(owner)` to replace with verbatim text if required by the rubric)*.
@@ -184,20 +184,83 @@ All runs measured on `main` @ `09bf915` via `make test PROGRAM=tb/programs/<file
 
 ## 4. Bonus: Assertions & Functional Coverage
 
-### 4.1 Pipeline Invariants & Assertions (implemented in RTL, `ifndef SYNTHESIS`)
-* `rtl/core_top.sv`:
-  * Legal `mcause_q` values (`0, 2, 4, 6, 11`).
-  * Word-aligned `mepc_q` whenever `mcause_q != 0`.
-  * No back-to-back trap (`assert (!(trap_ex || fetch_misaligned_ex))` on `trap_taken_q`).
-  * `pred_taken` never reaches EX on a non-branch (`assert (!(idex_pred_taken_q && !idex_ctrl_q.is_branch))`).
-* Elaboration parameter guards (`$fatal` in `generate`):
-  * `rtl/branch_predictor.sv`: power-of-2 `ENTRIES >= 2`.
-  * `rtl/cache.sv`: `ASSOC ∈ {1, 2}`, power-of-2 `NUM_SETS >= 1`, `BLOCK_SIZE >= 4`.
-  * `rtl/mem_stage.sv`: `MEM_LAT >= 1`, `PTW_LAT >= 1`.
-  * `rtl/tlb.sv`: `ENTRIES >= 2`, `4 <= PAGE_BITS <= 20`.
+### 4.1 Pipeline Invariants & Assertions (`rtl/pipeline_checker.sv`, `` `ifndef SYNTHESIS ``)
+All simulation-only pipeline invariant assertions are consolidated in `rtl/pipeline_checker.sv` (instantiated from `rtl/core_top.sv` under `` `ifndef SYNTHESIS `` and gated by `ENABLE_ASSERTIONS`, controllable via `make ASSERTIONS=1|0`). `TRAP:` logging stays active whenever `` `ifndef SYNTHESIS `` so `sw/run_test.py` can always verify `mepc_q`/`mcause_q`. Verified **0 warnings** with both `-Wall` and `-DSYNTHESIS -Wall`.
 
-### 4.2 Functional Coverage Results
-* `TODO(owner): Not run with Verilator --coverage yet. Run --coverage if submitting Bonus track.`
+| # | Group | What it checks | `file:line` |
+| :---: | :--- | :--- | :--- |
+| 1 | PC | `if_pc[1:0] == 2'b00` (word-aligned fetch PC) | `rtl/pipeline_checker.sv:120` |
+| 2 | Regfile | `id_rs1_addr == 0` always reads `0` | `rtl/pipeline_checker.sv:124` |
+| 3 | Regfile | `id_rs2_addr == 0` always reads `0` | `rtl/pipeline_checker.sv:126` |
+| 4 | WB | `wb_rd_we` never asserts on invalid `memwb_valid_q` | `rtl/pipeline_checker.sv:128` |
+| 5 | Trap | `trap_taken_ex` never asserts during `mem_stall` | `rtl/pipeline_checker.sv:132` |
+| 6 | Trap | No `trap_ex`/`fetch_misaligned_ex` on invalid `ID/EX` | `rtl/pipeline_checker.sv:134` |
+| 7 | Trap | Legal `mcause_q ∈ {0, 2, 4, 6, 11}` | `rtl/pipeline_checker.sv:138` |
+| 8 | Trap | Word-aligned `mepc_q` whenever `mcause_q != 0` | `rtl/pipeline_checker.sv:141` |
+| 9 | Trap | No back-to-back trap (`!(trap_ex || fetch_misaligned_ex)` on `trap_taken_q`) | `rtl/pipeline_checker.sv:143` |
+| 10 | Trap | Trapping `EX` instruction squashed in `EX/MEM` (no `valid`/`rw`/`mw`/`mr`) | `rtl/pipeline_checker.sv:148` |
+| 11 | Flush | `redirect_ex` (with `!mem_stall`) flushes `IF/ID` and `ID/EX` next cycle | `rtl/pipeline_checker.sv:155` |
+| 12 | Stall | `IF/ID` valid and PC hold during `mem_stall` | `rtl/pipeline_checker.sv:162` |
+| 13 | Stall | `ID/EX` valid and PC hold during `mem_stall` | `rtl/pipeline_checker.sv:165` |
+| 14 | Stall | `EX/MEM` valid and `pc4` hold during `mem_stall` | `rtl/pipeline_checker.sv:168` |
+| 15 | Stall | `mepc_q` and `mcause_q` hold during `mem_stall` | `rtl/pipeline_checker.sv:171` |
+| 16 | Stall | `MEM/WB` drains bubble (`!memwb_valid_q && !wb_rd_we`) during `mem_stall` | `rtl/pipeline_checker.sv:173` |
+| 17 | BP | `idex_pred_taken_q` never reaches `EX` on a non-branch | `rtl/pipeline_checker.sv:178` |
+| 18 | BP | `bp_update_en` never asserts with `trap_ex`, `fetch_misaligned_ex`, or `mem_stall` | `rtl/pipeline_checker.sv:180` |
+| 19 | BP | `bp_update_en` never asserts on invalid or non-branch `ID/EX` | `rtl/pipeline_checker.sv:183` |
+| 20 | Mem | `dmem_we` never asserts on invalid `EX/MEM` slot | `rtl/pipeline_checker.sv:188` |
+| 21 | Mem | `dmem_we` only asserts in cache `S_WRITEBACK` (`2'b01`, includes dirty load-miss eviction) | `rtl/pipeline_checker.sv:190` |
+| 22 | Mem | `dmem_we` never asserts on a non-writeback load (overlaps #21) | `rtl/pipeline_checker.sv:193` |
+| 23 | TLB | `dmem_we` never asserts during TLB miss or fault | `rtl/pipeline_checker.sv:195` |
+
+**Elaboration parameter guards (`$fatal` in `generate`):**
+* `rtl/branch_predictor.sv`: power-of-2 `ENTRIES >= 2`.
+* `rtl/cache.sv`: `ASSOC ∈ {1, 2}`, power-of-2 `NUM_SETS >= 1`, `BLOCK_SIZE >= 4`.
+* `rtl/mem_stage.sv`: `MEM_LAT >= 1`, `PTW_LAT >= 1`.
+* `rtl/tlb.sv`: `ENTRIES >= 2`, `4 <= PAGE_BITS <= 20`.
+
+**Fault-injection evidence (3 distinct assertions triggered on `/tmp` scratch copies; default RTL untouched):**
+1. Disable `ID/EX` flush (`rtl/core_top.sv`: `else if (redirect_ex || bubble_ex)` → `else if (bubble_ex)` on `tb/programs/phase2_exc_two_in_flight.s`):
+   ```text
+   EXIT=134
+   [55000] %Fatal: pipeline_checker.sv:155: Assertion failed in TOP.tb_core.dut.pipeline_checker_inst: [ASSERT cyc=4] redirect_ex failed to flush IF/ID (0) and ID/EX (1)
+   ```
+2. Remove `EX/MEM` trap kill (`rtl/core_top.sv`: `idex_valid_q && !trap_ex` → `idex_valid_q` on `tb/programs/phase2_exc_store_misaligned.s`):
+   ```text
+   EXIT=134
+   [355000] %Fatal: pipeline_checker.sv:148: Assertion failed in TOP.tb_core.dut.pipeline_checker_inst: [ASSERT cyc=34] trapping instr leaked into EX/MEM (valid=1 rw=0 mw=0 mr=0)
+   ```
+3. Remove `!mem_stall` from `bp_update_en` (`rtl/core_top.sv`: `&& !trap_ex && !fetch_misaligned_ex && !mem_stall;` → `&& !trap_ex && !fetch_misaligned_ex;` on `tb/programs/phase2_branch_stall.s`):
+   ```text
+   EXIT=134
+   [645000] %Fatal: pipeline_checker.sv:180: Assertion failed in TOP.tb_core.dut.pipeline_checker_inst: [ASSERT cyc=63] bp_update_en asserted during trap/misaligned/stall (PC=0x0000007c)
+   ```
+
+### 4.2 Functional Coverage Results (Verilator 5.020 `--coverage`)
+* **Methodology:** Verilator 5.020 does not support SystemVerilog `covergroup` (`%Error-UNSUPPORTED`), so `rtl/func_coverage.sv` (`` `ifndef SYNTHESIS ``) implements **44 functional bins** across instruction classes (11), hazards (5), branch predictor (11), exceptions (7), cache (6), and TLB (4) using both immediate `cover()` statements (`--coverage-user`) and a 44-bit sticky vector (`bins_seen_q`) printed at simulation end by `tb/tb_core.sv`. Coverage `.dat` files are flushed in a `` `ifdef VERILATOR `` `final` block guarded by C++ `#if VM_COVERAGE` so non-coverage builds stay warning-free.
+* **Commands to reproduce:**
+  ```bash
+  make coverage        # builds 5 coverage configs (bp1_e64, bp0_e64, bp1_e4, ca2, tlb4) and runs all 40 .s tests (200 runs)
+  make coverage-report # runs verilator_coverage merge/annotate and prints 44-bin + merged.dat breakdown
+  ```
+* **Before / After coverage closure** (added `tb/programs/phase1_cov_rv32i_ops.s` and `tb/programs/phase2_exc_illegal_funct3.s`; moved `b_ebreak` sampling to `EX/MEM` before `tb_core.sv` calls `$finish` on `MEM/WB`):
+
+| Metric | Before (38 tests, 190 runs) | After (40 tests, 200 runs) | Notes |
+| :--- | :---: | :---: | :--- |
+| Regression PASS | 190/190 | **200/200** | 0 Verilator `-Wall` warnings |
+| Functional bins (44-bin merged vector) | 43/44 (97.7%) | **44/44 (100.0%)** | Closed `inst.ebreak` |
+| `verilator_coverage` summary | 938/1139 (82.00%) | **955/1139 (83.00%)** | Default Verilator metric |
+| `v_line` (`merged.dat`) | 259/297 (87.2%) | **270/297 (90.9%)** | `alu.sv` 10/14 → 12/14; `id_stage.sv` 26/38 → 35/38 |
+| `v_branch` (`merged.dat`) | 192/210 (91.4%) | **195/210 (92.9%)** | `id_stage.sv` reached 8/8 (100.0%) |
+| `v_toggle` (`merged.dat`) | 4991/7876 (63.4%) | **4991/7876 (63.4%)** | Low-address programs leave upper bus bits 0 |
+| `v_user` (`merged.dat`, per-specialization) | 119/132 (90.2%) | **119/132 (90.2%)** | 3 module specializations × 44 `cover()` sites |
+
+* **Per-file RTL coverage (`merged.dat`, 200 runs):** `hazard_unit.sv` 55/55 (100.0%), `regfile.sv` 125/125 (100.0%), `alu.sv` 112/114 (98.2%), `id_stage.sv` 410/427 (96.0%), `ex_stage.sv` 526/603 (87.2%), `wb_stage.sv` 127/154 (82.5%), `core_top.sv` 1035/1376 (75.2%), `func_coverage.sv` 842/1158 (72.7%), `tlb.sv` 215/296 (72.6%), `if_stage.sv` 137/238 (57.6%), `cache.sv` 564/1068 (52.8%), `mem_stage.sv` 787/1530 (51.4%), `imem.sv` 48/98 (49.0%), `branch_predictor.sv` 207/444 (46.6%), `dmem.sv` 102/233 (43.8%), `pipeline_checker.sv` 232/539 (43.0%).
+* **Remaining coverage holes and why:**
+  * **Compile-time parameter branches:** `rtl/branch_predictor.sv:55,58,76,79-82,86` (`ENABLE_DYNAMIC == 0` disables updates), `rtl/cache.sv:221,284` (`ASSOC == 2`), and `rtl/mem_stage.sv:129` / `rtl/tlb.sv:111,142` (`TLB_ENABLE == 0` bypass was not one of the 5 coverage configs; verified separately in regression).
+  * **Unused/defensive defaults:** `rtl/alu.sv:24-25` (`ALU_COPY_B` never decoded, `default`), `rtl/cache.sv:175,294` (unused FSM state `2'b11`), `rtl/ex_stage.sv:92` (branch `funct3` `default`, blocked by `id_stage.sv`), `rtl/id_stage.sv:113` (all 8 3-bit `funct3` values covered), `rtl/id_stage.sv:75` (untested illegal R-type `funct7`), and `rtl/id_stage.sv:202` (Verilator line-annotation artifact on `end else if` — `ctrl.is_ecall` executed 45 times; unknown `SYSTEM` `else` on line 206 untested).
+  * **Word-only cache backing interface:** `rtl/dmem.sv:44,46,55,58` (byte/halfword paths are unreachable behind `rtl/cache.sv`, which always issues 32-bit word requests).
+  * **Per-specialization `v_user` (119/132):** Verilator counts each distinct `(BP_DYNAMIC, CACHE_ASSOC)` signature separately (`3 × 44 = 132`), so `BP_DYNAMIC=0` cannot hit dynamic BTB/BHT bins and `ASSOC=1` cannot hit `cache.lru_evict_2way`. Merged across all 5 configs via `bins_seen_q`, **44/44 (100.0%)** functional bins hit.
 
 ### 4.3 Explicit AI Usage (Bonus)
-* `TODO(owner): Document if submitting Bonus track.`
+* **Assertions & Coverage:** See `docs/ai_log.md` Entry 7 *(honest abridged summary — no fabricated verbatim prompts or replies)*.
