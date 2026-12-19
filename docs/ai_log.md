@@ -1626,3 +1626,181 @@ All commands were run cleanly (`make clean && make build`, then `make test PROGR
 See [`docs/ai_log_bp.md`](./ai_log_bp.md) for the complete Phase 2 dynamic branch predictor, CPI benchmarking, waveform verification, and stress-testing AI usage log.
 
 ---
+
+## Entry 6: Phase 2 Part B, precise exceptions and handler redirect
+
+**Tool:** Claude (Anthropic), chat interface
+**Task:** Phase 2 Part B (Detect, Carry along, Take in order, Flush, Save state, Redirect)
+**Branch:** `feat/exceptions`
+
+> **Note on format:** the conversation was held in Egyptian Arabic and was very long. The prompts below are English rewrites of the student's actual requests (same intent, cleaned up), not character-for-character copies. Each reply is **abridged** to the code, results and corrections that mattered.
+
+### Prompt 6.1
+
+````text
+I own Part B of Phase 2 (precise exceptions and handler redirect) in our RV32I 5-stage pipeline project (EECG341). Before I write any code, I need to understand the repository thoroughly. Please clone it and walk me through:
+
+1. How an instruction moves through the pipeline and where retirement is observed.
+2. How the existing jump redirect and flush work, since a trap will reuse that mechanism.
+3. Which exception flags already exist in the decode stage and who consumes them.
+4. What the golden model expects when a trap occurs (trace contents, trap vector, CSRs).
+5. Which infrastructure pieces (Makefile, assembler, run_test.py) need changes to test traps.
+
+Base every claim on the code and on simulation results, and tell me where you are unsure.
+Repo: https://github.com/ebrahimedress05/RV32I-5Stage-Pipeline
+````
+
+### Reply 6.1 (abridged)
+
+````markdown
+Cloned the repo, read the RTL, golden model, testbench and assembler, and ran the existing tests. Key points for Part B:
+
+- Retirement is observed at MEM/WB (`memwb_*_q`). A trapping instruction must never reach it.
+- Jumps already resolve in EX and flush IF/ID and ID/EX through `jump_taken_ex`. A trap can reuse the same redirect, with two differences: the target is the trap vector, and the faulting instruction itself must become a bubble in EX/MEM.
+- `illegal` and `is_ecall` are already decoded in `id_stage` and travel in `ctrl_t`, but nothing consumes them yet. Misaligned load/store can only be detected in EX (the address is the ALU result), before the store reaches the cache in MEM.
+- The redirect must be gated by `!mem_stall` so an older load missing in the cache still retires first.
+- The golden model has no CSRs: a trap is not logged, and the PC goes to `--trap-vector`.
+- Infrastructure gaps: the assembler had no `.org`, and the trap vector was not passed by the Makefile.
+````
+
+### Prompt 6.2
+
+````text
+The project guide requires the design to record the faulting PC and the cause in the registers it uses (commonly mepc and mcause). You described these as optional earlier. Please implement them as internal registers (no CSR instructions), make sure they are written only once when the trap is actually taken (not repeatedly while a cache-miss stall holds the trap in EX), and tell me how to verify them, since the golden model does not compare them.
+````
+
+### Reply 6.2 (abridged)
+
+````markdown
+Correct, the guide lists "Save state" as a requirement. I had called mepc/mcause optional because the golden model does not compare them. They are added as internal registers, saved once when the trap is actually taken:
+
+```systemverilog
+always_ff @(posedge clk or negedge rst_n) begin
+  if (!rst_n) begin
+    mepc_q   <= 32'd0;
+    mcause_q <= 32'd0;
+  end else if (trap_ex && !mem_stall) begin
+    mepc_q   <= idex_pc_q;
+    mcause_q <= exc_cause_ex;
+  end
+end
+```
+
+`!mem_stall` stops the registers from being written repeatedly while a trap waits in EX for a cache miss. Because the golden model does not compare these registers, they are checked by simulation-only assertions (legal cause values, word-aligned `mepc_q`) and by a `TRAP: mepc=... mcause=...` line printed per trap. Expected values: ecall gives mepc=0x08 mcause=11, illegal gives mepc=0x04 mcause=2, and the misaligned mix gives four loads (cause 4) then two stores (cause 6).
+
+Result on the student's machine: the printed values matched, and the regression stayed all PASS.
+````
+
+### Prompt 6.3
+
+````text
+Please audit my Part B work against the six requirements in the guide (Detect, Carry along, Take in order, Flush, Save state, Redirect) and the four listed pitfalls. List what is fully covered, what is only partially covered, and what is missing, then give me the remaining work in order, with each step verified by the regression and committed separately.
+````
+
+### Reply 6.3 (abridged)
+
+````markdown
+Audit result: five of six requirements were covered; "Carry along" was only partial because the exception cause was inferred in EX from flags instead of travelling with the instruction as a tag. The "two exceptions in flight" pitfall had no explicit test, and the supported exception types had not been confirmed.
+
+Plan, in order: (1) carry the cause with the instruction, (2) confirm exception types, (3) misaligned fetch, (4) waveforms, (5) ai_log, (6) report and PR.
+
+Step 1: the cause for illegal/ecall is decided in ID and stored in `idex_exc_cause_q`, which is cleared on reset and on flush:
+
+```systemverilog
+always_comb begin
+  if      (id_ctrl.illegal)  id_exc_cause = 4'd2;
+  else if (id_ctrl.is_ecall) id_exc_cause = 4'd11;
+  else                       id_exc_cause = 4'd0;
+end
+// EX completes the tag: misaligned store = 6, misaligned load = 4
+```
+
+Result: the regression stayed all PASS and the TRAP lines were unchanged. One build stopped on a Verilator `EOFNEWLINE` warning because the pasted file lacked a final newline. The AI had first reported the 26 PASS as valid even though the build had failed (the old binary ran), then corrected this.
+````
+
+### Prompt 6.4
+
+````text
+My "two exceptions in flight" test passes even after I deliberately removed the ID/EX flush (the regression still reports PASS, although extra traps appear in the log). Explain why the test does not detect the broken flush, and propose a fix that makes the bug detectable.
+````
+
+### Reply 6.4 (abridged)
+
+````markdown
+The deliberate break worked on the RTL (extra traps at 0x0c and 0x1c appeared) but the test still printed PASS, so `two_in_flight` as written did not protect the flush.
+
+Several repair attempts followed. Two of the AI's suggested resume offsets (+12, then a duplicated `jal`) were wrong and were corrected by running the test. Per-round trap counters (`x24`, `x25`) were added, but the broken RTL still passed: the extra trap redirects again to the handler, so the retirement trace is identical and the extra trap is invisible to the golden comparison.
+
+Fix: an assertion in `core_top.sv` that a trap is never followed by another trap in the next cycle:
+
+```systemverilog
+always_ff @(posedge clk) begin
+  if (trap_taken_q)
+    assert (!trap_ex)
+      else $error("back-to-back trap: a younger instruction survived the flush");
+end
+```
+
+Result: the assertion stayed silent on the correct RTL (27 of 27 tests PASS) and fired at `core_top.sv:211` on the broken RTL. For the report: the tests protect the flush as far as the trace shows, and the assertion protects against the double trap that the trace cannot show.
+````
+
+### Prompt 6.5
+
+````text
+The golden model treats a jump or branch target that is not word-aligned as a trap at the next fetch, but our RTL does not. Explain the mismatch precisely, then implement the missing behaviour: the jump itself must still retire, the PC must go to the trap vector, and mepc/mcause must be recorded. Add a test and show that it fails without the fix.
+````
+
+### Reply 6.5 (abridged)
+
+````markdown
+The golden model raises a trap when `pc % 4 != 0` at fetch, while the RTL ignored the low two PC bits and fetched from the rounded-down address. The jump must still retire (it writes its link register), but the PC goes to the trap vector.
+
+```systemverilog
+logic fetch_misaligned_ex;
+assign fetch_misaligned_ex = jump_taken_ex && (jump_target_ex[1:0] != 2'b00);
+assign redirect_pc_ex = (trap_ex || fetch_misaligned_ex) ? TRAP_VECTOR : jump_target_ex;
+```
+
+`trap_ex` does not include this case, so the jump is not turned into a bubble. `mepc_q` records the misaligned target and `mcause_q` is 0 (instruction address misaligned); the legal-cause assertion was extended to accept 0, and the alignment assertion applies only when the cause is not 0.
+
+Test `phase2_exc_fetch_misaligned`: `jalr x6, x5, 0` to 0x22, with seven poison instructions that must not run. Result: `TRAP: mepc=0x00000022 mcause=0`, PASS with 5 retirements, regression 27 of 27. Break check: restoring the old redirect made the test FAIL.
+````
+
+### Prompt 6.6
+
+````text
+Guide me step by step through capturing waveforms for the report: which signals to add in WaveTrace (free version, 8 signals), what I should see around the trap, and how to name and commit the screenshots. Cover the ecall, cache-miss, store-misaligned and fetch-misaligned cases.
+````
+
+### Reply 6.6 (abridged)
+
+````markdown
+Generated `dump.vcd` per test and opened it in WaveTrace. Signals for ecall: `clk`, `if_pc`, `idex_pc_q`, `trap_ex`, `redirect_pc_ex`, `mepc_q`, `mcause_q`, `memwb_valid_q`.
+
+What the student's ecall screenshot showed, read by the AI: `trap_ex` high with `idex_pc_q = 0x08`, `redirect_pc_ex = 0x100`, then `if_pc` fetching 0x100, 0x104, 0x108; `idex_pc_q` becomes 0 (bubble) after the trap; `mepc_q = 0x08` and `mcause_q = 0x0B` one cycle later.
+
+Three more waveforms were captured the same way: `cache_miss` (the trap waits in EX while `mem_stall` is high and is taken only afterwards), `store_misaligned` (`ex_misaligned` and `trap_ex` high, `exmem_valid_q` drops, `mepc_q = 0x14`, `mcause_q = 6`) and `fetch_misaligned`. The AI also caught that a first screenshot showed the old `cache_miss` dump instead of `store_misaligned`, because WaveTrace had not reloaded the file. The AI said it had not viewed the final `fetch_misaligned` image before the commit.
+````
+
+### Summary of what was built
+
+- `rtl/core_top.sv`: `trap_ex` and `redirect_ex`/`redirect_pc_ex` merged with the jump redirect; `TRAP_VECTOR` parameter (0x100); the faulting instruction becomes a bubble in EX/MEM; `mepc_q`/`mcause_q` saved once when the trap is taken (`!mem_stall`); cause tag carried from ID (`idex_exc_cause_q`); misaligned jump target traps at fetch (`mcause = 0`).
+- `rtl/ex_stage.sv`: `misaligned` output for loads/stores (half needs addr[0]=0, word needs addr[1:0]=0).
+- `sw/asm.py`: `.org` directive. `sw/run_test.py`: default `--trap-vector 0x100`.
+- Tests: ecall, illegal, store_misaligned, misaligned_mix, wrongpath, cache_miss, two_in_flight, load_use, fetch_misaligned. Full regression: 27 of 27 PASS.
+- Assertions in `core_top.sv`: legal `mcause_q` values, `mepc_q` alignment, no back-to-back trap. A `TRAP:` log line is printed per trap.
+- Waveforms in `WFs/Phase_2/`: ecall, cache_miss, store_misaligned, fetch_misaligned.
+
+### How it was verified
+
+- Full regression after every change (no Verilator warnings).
+- Mutation checks: removing the ID/EX flush and the fetch redirect each made a test or assertion fail. Removing the EX/MEM kill made store_misaligned and misaligned_mix fail.
+- `mepc_q`/`mcause_q` are not compared by the golden model, so they are checked by assertions and by the `TRAP:` lines (for example mepc=0x08 mcause=11 for ecall).
+
+### Corrections and honest notes
+
+- The `load_use` test looped at first. The cause was never proven; the fix (saving the return address in `x29` before the fault inside the handler) was verified by running it.
+- `two_in_flight` alone does not detect a surviving younger instruction, because the extra trap is invisible in the retirement trace. The `back-to-back trap` assertion is what catches it.
+- Resume offsets (+4, +8, +12) were wrong in several AI answers and were corrected by running the tests.
+- The course `golden_model.py` raises `OverflowError` in `store()` for `sb`/`sh` when the register value does not fit the access size. The tests use small values instead. Reported as a finding.
+- The supported exception types follow the course `golden_model.py`: illegal instruction, ecall, misaligned load/store, and misaligned jump target at fetch. There are no CSRs, `mepc`/`mcause` are internal registers only, and the trap vector is fixed at 0x100.

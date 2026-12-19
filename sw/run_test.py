@@ -12,8 +12,49 @@ Usage:
 import argparse
 import difflib
 import os
+import re
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import golden_model as gm  # reused only to derive the expected trap state
+
+
+# RISC-V mcause codes, derived from the golden model's trap message.
+def cause_code(msg):
+    msg = msg.lower()
+    if "instruction address misaligned" in msg: return 0
+    if "load address misaligned" in msg:        return 4
+    if "store address misaligned" in msg:       return 6
+    if msg.startswith("ecall"):                  return 11
+    return 2                                     # every illegal-* trap
+
+
+def run_golden(hex_path, trap_vector, max_instrs, out_path="golden_log.txt"):
+    """Run the golden model once, write golden_log.txt, and return (lines, traps).
+    The golden model has no CSRs, so the collected (mepc, mcause) list serves as
+    the independent expected value for the RTL's mepc_q / mcause_q."""
+    tv = int(trap_vector, 0) if trap_vector is not None else None
+    core = gm.RV32ICore(gm.load_hex(hex_path), trap_vector=tv)
+    traps = []
+    for _ in range(max_instrs):
+        try:
+            core.step()
+        except gm.Halt as h:
+            print(f"golden_model: halted ({h})")
+            break
+        except gm.Trap as t:
+            traps.append((t.pc, cause_code(t.cause)))
+            if core.trap_vector is not None:
+                core.pc = core.trap_vector
+            else:
+                print(f"golden_model: trap ({t})", file=sys.stderr)
+                break
+    golden_lines = [line + "\n" for line in core.log_lines]
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.writelines(golden_lines)
+    print(f"golden_model: {len(golden_lines)} retirements written to {out_path}")
+    return golden_lines, traps
 
 
 def main():
@@ -21,7 +62,8 @@ def main():
     parser.add_argument("program", help="Path to .s or .hex test program")
     parser.add_argument("--sim", default="obj_dir/Vtb_core", help="Path to Verilator binary")
     parser.add_argument("--max-cycles", type=int, default=1000)
-    parser.add_argument("--trap-vector", default=None, help="Optional Phase 2 trap handler PC")
+    parser.add_argument("--trap-vector", default="0x100",
+                        help="Trap handler PC; must match TRAP_VECTOR in rtl/core_top.sv (default 0x100)")
     args = parser.parse_args()
 
     prog_path = args.program
@@ -41,23 +83,15 @@ def main():
         sys.exit(1)
 
     print(f"== Running RTL simulation on {hex_path} ==")
-    subprocess.run(
+    sim = subprocess.run(
         [sim_bin, f"+PROGRAM={hex_path}", f"+MAX_CYCLES={args.max_cycles}"],
-        check=True,
+        stdout=subprocess.PIPE, text=True,
     )
+    sys.stdout.write(sim.stdout)   # keep the simulator output visible
+    sim.check_returncode()
 
     print(f"== Running golden model on {hex_path} ==")
-    gm_cmd = [
-        sys.executable, "sw/golden_model.py", hex_path,
-        "--max-instrs", str(args.max_cycles),
-        "--out", "golden_log.txt",
-    ]
-    if args.trap_vector is not None:
-        gm_cmd += ["--trap-vector", args.trap_vector]
-    subprocess.run(gm_cmd, check=True)
-
-    with open("golden_log.txt", "r", encoding="utf-8") as f:
-        golden_lines = f.readlines()
+    golden_lines, gold_traps = run_golden(hex_path, args.trap_vector, args.max_cycles)
     with open("retire_log.txt", "r", encoding="utf-8") as f:
         rtl_lines = f.readlines()
 
@@ -66,13 +100,27 @@ def main():
         fromfile="golden_log.txt", tofile="retire_log.txt"
     ))
 
-    if not diff:
-        print(f"PASS: {hex_path} matches golden_model.py ({len(rtl_lines)} retirements).")
+    # Trap state (mepc/mcause) is not part of the retirement trace, so compare it
+    # separately against the traps the golden model takes.
+    rtl_traps = [(int(a, 16), int(b)) for a, b in
+                 re.findall(r"^(?:tb_core: )?TRAP:? mepc=0x([0-9a-fA-F]+) mcause=(\d+)",
+                            sim.stdout, re.M)]
+    traps_ok = (rtl_traps == gold_traps)
+
+    if not diff and traps_ok:
+        extra = f", {len(rtl_traps)} trap(s) checked" if gold_traps else ""
+        print(f"PASS: {hex_path} matches golden_model.py ({len(rtl_lines)} retirements{extra}).")
         sys.exit(0)
-    else:
+
+    if diff:
         print(f"FAIL: {hex_path} — RTL retirement trace does not match golden_model.py!")
         sys.stdout.writelines(diff)
-        sys.exit(1)
+    if not traps_ok:
+        fmt = lambda L: ", ".join(f"(mepc=0x{a:08x}, mcause={b})" for a, b in L) or "none"
+        print(f"FAIL: {hex_path} — trap state (mepc/mcause) does not match the golden model!")
+        print(f"  expected (golden): {fmt(gold_traps)}")
+        print(f"  actual   (RTL)   : {fmt(rtl_traps)}")
+    sys.exit(1)
 
 
 if __name__ == "__main__":

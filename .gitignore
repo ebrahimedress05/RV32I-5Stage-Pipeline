@@ -6,4 +6,5 @@ golden_log.txt
 __pycache__/
 .DS_Store
 
-obj_dir_bp*/
+obj_dir_*/
+tb/programs/*.hex

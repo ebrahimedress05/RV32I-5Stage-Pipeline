@@ -3,14 +3,25 @@
 # ============================================================
 VERILATOR  = verilator
 PYTHON     ?= python3
-TOP_MODULE ?= tb_core
-BP_DYNAMIC ?= 1
-BP_ENTRIES ?= 64
+TOP_MODULE  ?= tb_core
+BP_DYNAMIC  ?= 1
+BP_ENTRIES  ?= 64
+TRAP_VECTOR ?= 0x100
 
-ifeq ($(BP_DYNAMIC)_$(BP_ENTRIES),1_64)
-  BUILD_DIR = obj_dir
+TRAP_VECTOR_SV := $(patsubst 0x%,32'h%,$(patsubst 0X%,32'h%,$(TRAP_VECTOR)))
+
+ifeq ($(TOP_MODULE),tb_core)
+  TB_SRCS    = tb/tb_core.sv
+  TOP_GFLAGS = -GBP_DYNAMIC=$(BP_DYNAMIC) -GBP_ENTRIES=$(BP_ENTRIES) "-GTRAP_VECTOR=$(TRAP_VECTOR_SV)"
+  ifeq ($(BP_DYNAMIC)_$(BP_ENTRIES)_$(TRAP_VECTOR),1_64_0x100)
+    BUILD_DIR = obj_dir
+  else
+    BUILD_DIR = obj_dir_bp$(BP_DYNAMIC)_e$(BP_ENTRIES)_tv$(TRAP_VECTOR)
+  endif
 else
-  BUILD_DIR = obj_dir_bp$(BP_DYNAMIC)_e$(BP_ENTRIES)
+  TB_SRCS    = tb/$(TOP_MODULE).sv
+  TOP_GFLAGS =
+  BUILD_DIR  = obj_dir_$(TOP_MODULE)
 endif
 SIM_BIN    = $(BUILD_DIR)/V$(TOP_MODULE)
 
@@ -34,18 +45,13 @@ RTL_SRCS = rtl/rv32i_pkg.sv \
            rtl/tlb.sv \
            rtl/core_top.sv
 
-TB_SRCS  = tb/tb_core.sv
-
 # Verilator 5 flags
 VFLAGS = --binary --timing --trace --assert -Wall \
          --timescale 1ns/1ps \
          -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
          --top-module $(TOP_MODULE) \
+         $(TOP_GFLAGS) \
          --Mdir $(BUILD_DIR)
-
-ifeq ($(TOP_MODULE),tb_core)
-  VFLAGS += -GBP_DYNAMIC=$(BP_DYNAMIC) -GBP_ENTRIES=$(BP_ENTRIES)
-endif
 
 .PHONY: all build test assemble clean
 
@@ -57,10 +63,10 @@ $(SIM_BIN): $(RTL_SRCS) $(TB_SRCS)
 	$(VERILATOR) $(VFLAGS) $(RTL_SRCS) $(TB_SRCS)
 
 test: build
-	$(PYTHON) sw/run_test.py $(PROGRAM) --sim $(SIM_BIN) --max-cycles $(MAX_CYCLES)
+	$(PYTHON) sw/run_test.py $(PROGRAM) --sim $(SIM_BIN) --max-cycles $(MAX_CYCLES) --trap-vector $(TRAP_VECTOR)
 
 assemble:
 	$(PYTHON) sw/asm.py $(PROGRAM)
 
 clean:
-	rm -rf obj_dir obj_dir_bp* *.vcd retire_log.txt golden_log.txt
+	rm -rf obj_dir obj_dir_* *.vcd retire_log.txt golden_log.txt
