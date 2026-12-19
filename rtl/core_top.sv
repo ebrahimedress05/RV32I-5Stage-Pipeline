@@ -426,10 +426,89 @@ module core_top import rv32i_pkg::*; #(
       .exmem_pc4_q        (exmem_pc4_q),
       .mem_stall          (mem_stall),
       .dmem_we            (mem_stage_inst.dmem_we),
+      .cache_state        (mem_stage_inst.cache_inst.state),
       .tlb_hit            (mem_stage_inst.tlb_hit),
       .tlb_fault          (mem_stage_inst.tlb_fault),
       .memwb_valid_q      (memwb_valid_q),
       .wb_rd_we           (wb_rd_we)
+  );
+
+  // Functional coverage (Verilator --coverage-user + printed bin vector)
+  logic cov_cache_hit, cov_cache_miss_start, cov_cache_evict, cov_cache_lru_2way;
+  logic cov_tlb_hit_done, cov_tlb_miss_start, cov_tlb_evict;
+  logic cov_btb_hit, cov_btb_alias;
+  logic [1:0] cov_bht_state;
+
+  assign cov_btb_hit        = bp_update_en && bp_inst.gen_bp.btb_valid[bp_inst.gen_bp.upd_idx] &&
+                              (bp_inst.gen_bp.btb_tag[bp_inst.gen_bp.upd_idx] == bp_inst.gen_bp.upd_tag);
+  assign cov_btb_alias      = bp_update_en && bp_inst.gen_bp.btb_valid[bp_inst.gen_bp.upd_idx] &&
+                              (bp_inst.gen_bp.btb_tag[bp_inst.gen_bp.upd_idx] != bp_inst.gen_bp.upd_tag);
+  assign cov_bht_state      = bp_inst.gen_bp.bht[bp_inst.gen_bp.upd_idx];
+
+  assign cov_cache_hit        = mem_stage_inst.cache_inst.req_valid && mem_stage_inst.cache_inst.hit &&
+                                (mem_stage_inst.cache_inst.state == 2'b00);
+  assign cov_cache_miss_start = mem_stage_inst.cache_inst.req_valid && !mem_stage_inst.cache_inst.hit &&
+                                (mem_stage_inst.cache_inst.state == 2'b00);
+  assign cov_cache_evict      = cov_cache_miss_start &&
+                                mem_stage_inst.cache_inst.valid_arr[mem_stage_inst.cache_inst.req_index][mem_stage_inst.cache_inst.victim_way];
+  generate
+    if (CACHE_ASSOC == 2) begin : gen_cov_lru_2way
+      assign cov_cache_lru_2way = cov_cache_evict &&
+                                  mem_stage_inst.cache_inst.valid_arr[mem_stage_inst.cache_inst.req_index][0] &&
+                                  mem_stage_inst.cache_inst.valid_arr[mem_stage_inst.cache_inst.req_index][1];
+    end else begin : gen_cov_lru_dm
+      assign cov_cache_lru_2way = 1'b0;
+    end
+  endgenerate
+
+  assign cov_tlb_hit_done   = (TLB_ENABLE != 0) && mem_stage_inst.req_valid && mem_stage_inst.tlb_hit &&
+                              mem_stage_inst.cache_ready && !mem_stage_inst.tlb_refill_just_done_q;
+  assign cov_tlb_miss_start = (TLB_ENABLE != 0) && !mem_stage_inst.ptw_active_q &&
+                              mem_stage_inst.req_valid && !mem_stage_inst.tlb_hit;
+  assign cov_tlb_evict      = (TLB_ENABLE != 0) && mem_stage_inst.tlb_refill_en &&
+                              !mem_stage_inst.tlb_inst.gen_tlb.found_invalid &&
+                              !mem_stage_inst.tlb_inst.gen_tlb.refill_match;
+
+  func_coverage #(
+      .BP_DYNAMIC (BP_DYNAMIC),
+      .CACHE_ASSOC(CACHE_ASSOC)
+  ) func_coverage_inst (
+      .clk                 (clk),
+      .rst_n               (rst_n),
+      .memwb_valid_q       (memwb_valid_q),
+      .memwb_ctrl_q        (memwb_ctrl_q),
+      .memwb_rd_addr_q     (memwb_rd_addr_q),
+      .idex_valid_q        (idex_valid_q),
+      .idex_ctrl_q         (idex_ctrl_q),
+      .fwd_a_sel           (fwd_a_sel),
+      .fwd_b_sel           (fwd_b_sel),
+      .stall_if            (stall_if),
+      .stall_id            (stall_id),
+      .bubble_ex           (bubble_ex),
+      .bp_update_en        (bp_update_en),
+      .idex_pred_taken_q   (idex_pred_taken_q),
+      .ex_branch_taken     (ex_branch_taken),
+      .ex_branch_mispred   (ex_branch_mispred),
+      .if_btb_hit          (cov_btb_hit),
+      .if_btb_alias        (cov_btb_alias),
+      .ex_bht_state        (cov_bht_state),
+      .trap_ex             (trap_ex),
+      .fetch_misaligned_ex (fetch_misaligned_ex),
+      .trap_taken_ex       (trap_taken_ex),
+      .trap_taken_q        (pipeline_checker_inst.trap_taken_q),
+      .mepc_q              (mepc_q),
+      .mcause_q            (mcause_q),
+      .mem_stall           (mem_stall),
+      .exmem_valid_q       (exmem_valid_q),
+      .exmem_ctrl_q        (exmem_ctrl_q),
+      .cache_hit           (cov_cache_hit),
+      .cache_miss_start    (cov_cache_miss_start),
+      .cache_evict         (cov_cache_evict),
+      .cache_lru_evict_2way(cov_cache_lru_2way),
+      .tlb_req_hit_done    (cov_tlb_hit_done),
+      .tlb_miss_start      (cov_tlb_miss_start),
+      .tlb_evict           (cov_tlb_evict),
+      .ptw_active_q        (mem_stage_inst.ptw_active_q)
   );
 `endif
 

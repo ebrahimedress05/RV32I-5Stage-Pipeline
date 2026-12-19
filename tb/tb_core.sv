@@ -124,6 +124,9 @@ module tb_core #(
                  CACHE_SETS, CACHE_BLOCK, CACHE_ASSOC,
                  hits, misses, hit_rate, stalls, total_ret,
                  cpi_actual, cpi_base, cpi_impact);
+        $display("[BONUS FUNC COV] bins=%011h hit=%0d/44",
+                 dut.func_coverage_inst.bins_seen_q,
+                 $countones(dut.func_coverage_inst.bins_seen_q));
         $finish;
       end else begin
         retired_instrs <= retired_instrs + 1;
@@ -138,6 +141,12 @@ module tb_core #(
       end
     end
   end
+
+`ifdef VERILATOR
+  final begin
+    $c("if (VM_COVERAGE) { Verilated::threadContextp()->coveragep()->write(\"logs/coverage.dat\"); }");
+  end
+`endif
 
 endmodule : tb_core
 

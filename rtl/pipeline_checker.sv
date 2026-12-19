@@ -50,6 +50,7 @@ module pipeline_checker import rv32i_pkg::*; #(
     // MEM / Cache / TLB
     input  logic        mem_stall,
     input  logic        dmem_we,
+    input  logic [1:0]  cache_state,
     input  logic        tlb_hit,
     input  logic        tlb_fault,
 
@@ -186,8 +187,11 @@ module pipeline_checker import rv32i_pkg::*; #(
       // ---- 7. Memory / Cache / TLB invariants ----
       assert (!(dmem_we && !exmem_valid_q))
         else $fatal(1, "[ASSERT cyc=%0d] dmem_we asserted on invalid EX/MEM slot", cycle_q);
-      assert (!(dmem_we && exmem_ctrl_q.mem_read && !exmem_ctrl_q.mem_write))
-        else $fatal(1, "[ASSERT cyc=%0d] dmem_we asserted on a load (PC4=0x%08x)", cycle_q, exmem_pc4_q);
+      assert (!(dmem_we && (cache_state != 2'b01)))
+        else $fatal(1, "[ASSERT cyc=%0d] dmem_we asserted outside S_WRITEBACK (state=%0d, PC4=0x%08x)",
+                    cycle_q, cache_state, exmem_pc4_q);
+      assert (!(dmem_we && exmem_ctrl_q.mem_read && !exmem_ctrl_q.mem_write && (cache_state != 2'b01)))
+        else $fatal(1, "[ASSERT cyc=%0d] dmem_we asserted on a non-writeback load (PC4=0x%08x)", cycle_q, exmem_pc4_q);
       assert (!(dmem_we && (!tlb_hit || tlb_fault)))
         else $fatal(1, "[ASSERT cyc=%0d] dmem_we asserted during TLB miss/fault (hit=%0d fault=%0d)",
                     cycle_q, tlb_hit, tlb_fault);
