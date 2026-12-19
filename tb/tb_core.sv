@@ -14,6 +14,7 @@ module tb_core #(
     parameter int PTW_LAT       = 4,
     parameter int BP_ENTRIES    = 64,
     parameter int BP_DYNAMIC    = 1,
+    parameter int ENABLE_ASSERTIONS = 1,
     parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100
 );
 
@@ -31,6 +32,7 @@ module tb_core #(
       .PTW_LAT      (PTW_LAT),
       .BP_ENTRIES   (BP_ENTRIES),
       .BP_DYNAMIC   (BP_DYNAMIC),
+      .ENABLE_ASSERTIONS(ENABLE_ASSERTIONS),
       .TRAP_VECTOR(TRAP_VECTOR)
   ) dut (
       .clk  (clk),
