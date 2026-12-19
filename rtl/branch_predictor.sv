@@ -23,6 +23,13 @@ module branch_predictor #(
   localparam int IDX_W = $clog2(ENTRIES);
   localparam int TAG_W = 32 - IDX_W - 2;
 
+  // Enforce ENTRIES is a power of 2 and >= 2
+  generate
+    if ((ENTRIES < 2) || ((ENTRIES & (ENTRIES - 1)) != 0)) begin : gen_invalid_entries
+      $fatal(1, "branch_predictor: ENTRIES (%0d) must be a power of 2 and >= 2", ENTRIES);
+    end
+  endgenerate
+
   // BHT: 2-bit saturating counters (00=SNT, 01=WNT, 10=WT, 11=ST)
   logic [1:0]       bht        [0:ENTRIES-1];
 

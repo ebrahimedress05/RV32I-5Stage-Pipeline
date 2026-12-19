@@ -323,5 +323,15 @@ module core_top import rv32i_pkg::*; #(
       .bubble_ex      (bubble_ex)
   );
 
+  // Assert pred_taken never reaches EX on a non-branch/non-jump instruction
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      // No check during reset
+    end else if (!mem_stall && idex_valid_q) begin
+      assert (!(idex_pred_taken_q && !idex_ctrl_q.is_branch && !idex_ctrl_q.is_jump))
+        else $fatal(1, "core_top: pred_taken asserted on non-branch/non-jump at PC=0x%08x", idex_pc_q);
+    end
+  end
+
 endmodule : core_top
 

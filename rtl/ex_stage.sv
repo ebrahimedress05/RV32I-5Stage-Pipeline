@@ -1,6 +1,11 @@
 // ============================================================
-// ex_stage.sv — ALU, forwarding muxes, branch resolution &
-// misprediction detection.
+// ex_stage.sv — ALU, forwarding muxes, JAL/JALR & branch target
+// resolution, and misprediction detection.
+//
+// fwd_a_sel / fwd_b_sel encodings (from hazard_unit.sv):
+//   2'b00 = no forwarding (use ID/EX register value)
+//   2'b01 = forward from EX/MEM stage
+//   2'b10 = forward from MEM/WB stage
 // ============================================================
 module ex_stage import rv32i_pkg::*; (
     input  ctrl_t       ctrl,
@@ -54,17 +59,18 @@ module ex_stage import rv32i_pkg::*; (
   );
 
   // ---------------- Branch comparator (Phase 2) ----------------
-  logic        branch_cond;
-  logic        branch_taken;
-  logic [31:0] branch_target;
+  // Uses the FORWARDED operands, never the raw ID/EX values.
+  logic        branch_cond;    // condition result (valid only if is_branch)
+  logic        branch_taken;   // branch resolved taken
+  logic [31:0] branch_target;  // PC + imm_b (decode puts imm_b on `imm`)
   logic [31:0] pc_plus4;
 
   always_comb begin
     unique case (ctrl.branch_funct3)
       3'b000:  branch_cond = (rs1_fwd == rs2_fwd);                    // BEQ
       3'b001:  branch_cond = (rs1_fwd != rs2_fwd);                    // BNE
-      3'b100:  branch_cond = ($signed(rs1_fwd) <$signed(rs2_fwd));  // BLT
-      3'b101:  branch_cond = ($signed(rs1_fwd) >=$signed(rs2_fwd));  // BGE
+      3'b100:  branch_cond = ($signed(rs1_fwd) <  $signed(rs2_fwd));  // BLT
+      3'b101:  branch_cond = ($signed(rs1_fwd) >= $signed(rs2_fwd));  // BGE
       3'b110:  branch_cond = (rs1_fwd <  rs2_fwd);                    // BLTU
       3'b111:  branch_cond = (rs1_fwd >= rs2_fwd);                    // BGEU
       default: branch_cond = 1'b0;
@@ -84,18 +90,16 @@ module ex_stage import rv32i_pkg::*; (
   );
 
   // ---------------- Redirect (taken + target pair) ----------------
-  // Redirect on JAL/JALR, or on branch misprediction.
+  // JAL    target = PC + imm
+  // JALR   target = (rs1 + imm) & ~1
+  // Branch target = PC + imm_b (if taken) or PC + 4 (if false-taken mispred)
   // Correctly predicted branches do NOT flush or redirect.
   always_comb begin
     jump_taken = ctrl.is_jump || branch_mispred;
 
-    if (ctrl.is_branch)
-      jump_target = branch_taken ? branch_target : pc_plus4;
-    else if (ctrl.opa_sel == OP_A_RS1)
-      jump_target = (rs1_fwd + imm) & ~32'd1;
-    else
-      jump_target = pc + imm;
+    if (ctrl.is_branch)                jump_target = branch_taken ? branch_target : pc_plus4;
+    else if (ctrl.opa_sel == OP_A_RS1) jump_target = (rs1_fwd + imm) & ~32'd1;
+    else                               jump_target = pc + imm;
   end
 
 endmodule : ex_stage
-
