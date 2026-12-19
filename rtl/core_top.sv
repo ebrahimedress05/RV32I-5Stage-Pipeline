@@ -281,6 +281,7 @@ module core_top import rv32i_pkg::*; #(
     end
   end
 
+`ifndef SYNTHESIS
   // ---------------- Trap-state checks (simulation only) ----------------
   // The golden model does not compare mepc/mcause, so check them here.
   logic trap_taken_q;
@@ -311,6 +312,7 @@ module core_top import rv32i_pkg::*; #(
     if (trap_taken_q)
       $display("TRAP: mepc=0x%08x mcause=%0d", mepc_q, mcause_q);
   end
+`endif
   // ============== EX/MEM register ==============
   logic        exmem_valid_q;
   logic [31:0] exmem_store_data_q;
@@ -418,6 +420,7 @@ module core_top import rv32i_pkg::*; #(
       .bubble_ex      (bubble_ex)
   );
 
+`ifndef SYNTHESIS
   // Assert pred_taken never reaches EX on a non-branch/non-jump instruction
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -427,6 +430,7 @@ module core_top import rv32i_pkg::*; #(
         else $fatal(1, "core_top: pred_taken asserted on non-branch/non-jump at PC=0x%08x", idex_pc_q);
     end
   end
+`endif
 
 endmodule : core_top
 
