@@ -22,7 +22,7 @@ ifeq ($(TOP_MODULE),tb_core)
   ifeq ($(CACHE_ASSOC)_$(BP_DYNAMIC)_$(BP_ENTRIES)_$(TRAP_VECTOR)_$(TLB_ENABLE)_$(TLB_ENTRIES)_$(TLB_PAGE_BITS)_$(PTW_LAT)_$(ASSERTIONS),1_1_64_0x100_1_8_12_4_1)
     BUILD_DIR = obj_dir
   else
-    BUILD_DIR = obj_dir_ca$(CACHE_ASSOC)_bp$(BP_DYNAMIC)_e$(BP_ENTRIES)_tv$(TRAP_VECTOR)_tlb$(TLB_ENABLE)_te$(TLB_ENTRIES)_tp$(TLB_PAGE_BITS)_pl$(PTW_LAT)
+    BUILD_DIR = obj_dir_ca$(CACHE_ASSOC)_bp$(BP_DYNAMIC)_e$(BP_ENTRIES)_tv$(TRAP_VECTOR)_tlb$(TLB_ENABLE)_te$(TLB_ENTRIES)_tp$(TLB_PAGE_BITS)_pl$(PTW_LAT)_a$(ASSERTIONS)
   endif
 else
   TB_SRCS    = tb/$(TOP_MODULE).sv
@@ -76,7 +76,7 @@ test: build
 test-assoc2:
 	$(MAKE) build CACHE_ASSOC=2
 	@for s in tb/programs/*.s; do \
-	  $(PYTHON) sw/run_test.py "$$s" --sim obj_dir_ca2_bp$(BP_DYNAMIC)_e$(BP_ENTRIES)_tv$(TRAP_VECTOR)_tlb$(TLB_ENABLE)_te$(TLB_ENTRIES)_tp$(TLB_PAGE_BITS)_pl$(PTW_LAT)/V$(TOP_MODULE) --max-cycles 2000 --trap-vector $(TRAP_VECTOR) || exit 1; \
+	  $(PYTHON) sw/run_test.py "$$s" --sim obj_dir_ca2_bp$(BP_DYNAMIC)_e$(BP_ENTRIES)_tv$(TRAP_VECTOR)_tlb$(TLB_ENABLE)_te$(TLB_ENTRIES)_tp$(TLB_PAGE_BITS)_pl$(PTW_LAT)_a$(ASSERTIONS)/V$(TOP_MODULE) --max-cycles 2000 --trap-vector $(TRAP_VECTOR) || exit 1; \
 	done
 
 COV_DIR      ?= obj_dir_cov

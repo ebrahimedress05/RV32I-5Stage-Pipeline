@@ -144,7 +144,7 @@ module tb_core #(
 
 `ifdef VERILATOR
   final begin
-    $c("if (VM_COVERAGE) { Verilated::threadContextp()->coveragep()->write(\"logs/coverage.dat\"); }");
+    $c("\n#if VM_COVERAGE\nVerilated::threadContextp()->coveragep()->write(\"logs/coverage.dat\");\n#endif\n");
   end
 `endif
 
