@@ -170,7 +170,7 @@ def assemble(source: str):
         parts = line.split(None, 1)
         op = parts[0].lower()
         args = [a.strip() for a in parts[1].split(",")] if len(parts) > 1 else []
-        
+
         if op == ".org":
             # Pad with NOPs up to a byte address (e.g. a trap handler at 0x100)
             target = int(args[0], 0)
@@ -180,7 +180,7 @@ def assemble(source: str):
                 items.append((lineno, pc, ".word", ["0x00000013"]))
                 pc += 4
             continue
-                    
+
         for eop, eargs in expand_pseudo(op, args):
             items.append((lineno, pc, eop, eargs))
             pc += 4
