@@ -22,7 +22,7 @@ module core_top import rv32i_pkg::*; #(
   logic        mem_stall;
   logic        jump_taken_ex;
   logic        trap_ex;        // exception on the instruction currently in EX
-  logic        ex_misaligned;  // load/store address misaligned (from ex_stage)  
+  logic        ex_misaligned;  // load/store address misaligned (from ex_stage)
   logic        redirect_ex;    // PC must change: jump/branch taken OR trap
   logic [31:0] redirect_pc_ex; // where the PC goes (jump target or trap vector)
   logic [31:0] jump_target_ex;
@@ -83,23 +83,34 @@ module core_top import rv32i_pkg::*; #(
       .ctrl      (id_ctrl)
   );
 
+  // Exception cause tag decided in ID (illegal / ecall). 0 = none.
+  // Misaligned load/store is only known in EX and completes the tag there.
+  logic [3:0] id_exc_cause;
+  always_comb begin
+    if      (id_ctrl.illegal)  id_exc_cause = 4'd2;
+    else if (id_ctrl.is_ecall) id_exc_cause = 4'd11;
+    else                       id_exc_cause = 4'd0;
+  end
+
   // ============== ID/EX register ==============
   logic        idex_valid_q;
   logic [31:0] idex_pc_q, idex_rs1_q, idex_rs2_q, idex_imm_q;
   logic [4:0]  idex_rs1_addr_q, idex_rs2_addr_q, idex_rd_addr_q;
   ctrl_t       idex_ctrl_q;
+  logic [3:0]  idex_exc_cause_q;   // cause tag travelling with the instruction
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      idex_valid_q    <= 1'b0;
-      idex_ctrl_q     <= '0;
-      idex_pc_q       <= 32'd0;
-      idex_rs1_q      <= 32'd0;
-      idex_rs2_q      <= 32'd0;
-      idex_imm_q      <= 32'd0;
-      idex_rs1_addr_q <= 5'd0;
-      idex_rs2_addr_q <= 5'd0;
-      idex_rd_addr_q  <= 5'd0;
+      idex_valid_q     <= 1'b0;
+      idex_ctrl_q      <= '0;
+      idex_exc_cause_q <= 4'd0;
+      idex_pc_q        <= 32'd0;
+      idex_rs1_q       <= 32'd0;
+      idex_rs2_q       <= 32'd0;
+      idex_imm_q       <= 32'd0;
+      idex_rs1_addr_q  <= 5'd0;
+      idex_rs2_addr_q  <= 5'd0;
+      idex_rd_addr_q   <= 5'd0;
     end else if (mem_stall) begin
       // Hold ID/EX steady, but capture any retiring MEM/WB value before WB bubbles out
       if (wb_rd_we && (wb_rd_addr != 5'd0)) begin
@@ -107,25 +118,27 @@ module core_top import rv32i_pkg::*; #(
         if (idex_rs2_addr_q == wb_rd_addr) idex_rs2_q <= wb_rd_data;
       end
     end else if (redirect_ex || bubble_ex) begin
-      idex_valid_q    <= 1'b0;
-      idex_ctrl_q     <= '0;
-      idex_pc_q       <= 32'd0;
-      idex_rs1_q      <= 32'd0;
-      idex_rs2_q      <= 32'd0;
-      idex_imm_q      <= 32'd0;
-      idex_rs1_addr_q <= 5'd0;
-      idex_rs2_addr_q <= 5'd0;
-      idex_rd_addr_q  <= 5'd0;
+      idex_valid_q     <= 1'b0;
+      idex_ctrl_q      <= '0;
+      idex_exc_cause_q <= 4'd0;
+      idex_pc_q        <= 32'd0;
+      idex_rs1_q       <= 32'd0;
+      idex_rs2_q       <= 32'd0;
+      idex_imm_q       <= 32'd0;
+      idex_rs1_addr_q  <= 5'd0;
+      idex_rs2_addr_q  <= 5'd0;
+      idex_rd_addr_q   <= 5'd0;
     end else begin
-      idex_valid_q    <= ifid_valid_q;
-      idex_ctrl_q     <= ifid_valid_q ? id_ctrl : '0;
-      idex_pc_q       <= ifid_pc_q;
-      idex_rs1_q      <= id_rs1_data;
-      idex_rs2_q      <= id_rs2_data;
-      idex_imm_q      <= id_imm;
-      idex_rs1_addr_q <= id_rs1_addr;
-      idex_rs2_addr_q <= id_rs2_addr;
-      idex_rd_addr_q  <= id_rd_addr;
+      idex_valid_q     <= ifid_valid_q;
+      idex_ctrl_q      <= ifid_valid_q ? id_ctrl : '0;
+      idex_exc_cause_q <= ifid_valid_q ? id_exc_cause : 4'd0;
+      idex_pc_q        <= ifid_pc_q;
+      idex_rs1_q       <= id_rs1_data;
+      idex_rs2_q       <= id_rs2_data;
+      idex_imm_q       <= id_imm;
+      idex_rs1_addr_q  <= id_rs1_addr;
+      idex_rs2_addr_q  <= id_rs2_addr;
+      idex_rd_addr_q   <= id_rd_addr;
     end
   end
 
@@ -160,17 +173,16 @@ module core_top import rv32i_pkg::*; #(
   // A flushed (wrong-path) instruction has ctrl = '0, so it can never trap.
   assign trap_ex        = idex_valid_q && (idex_ctrl_q.illegal || idex_ctrl_q.is_ecall || ex_misaligned);
   assign redirect_ex    = jump_taken_ex || trap_ex;
-  assign redirect_pc_ex = trap_ex ? TRAP_VECTOR : jump_target_ex; 
+  assign redirect_pc_ex = trap_ex ? TRAP_VECTOR : jump_target_ex;
 
   // ---------------- Trap state (internal, no CSR instructions) ----------------
   // Saved once, when the trap is actually taken (not while stalled by a cache miss).
   logic [31:0] mepc_q, mcause_q, exc_cause_ex;
 
   always_comb begin
-    if      (idex_ctrl_q.illegal)   exc_cause_ex = 32'd2;   // illegal instruction
-    else if (idex_ctrl_q.is_ecall)  exc_cause_ex = 32'd11;  // environment call
-    else if (idex_ctrl_q.mem_write) exc_cause_ex = 32'd6;   // store address misaligned
-    else                            exc_cause_ex = 32'd4;   // load address misaligned
+    if (idex_exc_cause_q != 4'd0)   exc_cause_ex = {28'd0, idex_exc_cause_q}; // tag from ID
+    else if (idex_ctrl_q.mem_write) exc_cause_ex = 32'd6;                     // store address misaligned (EX)
+    else                            exc_cause_ex = 32'd4;                     // load address misaligned (EX)
   end
 
   always_ff @(posedge clk or negedge rst_n) begin
@@ -185,9 +197,6 @@ module core_top import rv32i_pkg::*; #(
 
   // ---------------- Trap-state checks (simulation only) ----------------
   // The golden model does not compare mepc/mcause, so check them here.
-  // 1) After a trap is taken, mepc_q is the PC of the faulting instruction
-  //    and mcause_q is a legal RISC-V cause code.
-  // 2) A faulting instruction never reaches MEM/WB.
   logic trap_taken_q;
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) trap_taken_q <= 1'b0;
@@ -204,12 +213,19 @@ module core_top import rv32i_pkg::*; #(
     end
   end
 
+  // A trap squashes everything younger: EX must be empty the cycle after.
+  always_ff @(posedge clk) begin
+    if (trap_taken_q)
+      assert (!trap_ex)
+        else $error("back-to-back trap: a younger instruction survived the flush");
+  end
+
   // Visible in the log: one line per trap, for the report.
   always_ff @(posedge clk) begin
     if (trap_taken_q)
       $display("TRAP: mepc=0x%08x mcause=%0d", mepc_q, mcause_q);
   end
-  
+
   // ============== EX/MEM register ==============
   logic        exmem_valid_q;
   logic [31:0] exmem_store_data_q;
