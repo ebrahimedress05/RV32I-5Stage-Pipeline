@@ -46,5 +46,6 @@ Asked to verify that the predictor does not break any existing pipeline function
 
 ### AI Output Summary & Verification
 - Built and ran a stress test combining: (1) a tight 2-instruction loop (same branch in `IF` and `EX` simultaneously), (2) `lw` cache-miss stalls (`mem_stall`) + load-use stalls directly feeding a branch, (3) back-to-back branches with a wrong-path `jal` in the shadow, (4) signed vs. unsigned (`blt`/`bltu`) negative loops, and (5) forced BTB/BHT aliasing with `-GBP_ENTRIES=4`.
-- Both 64-entry (`365 cycles`, 10 mispreds) and 4-entry aliased (`377 cycles`, 16 mispreds — exact `+12 cycles` for 6 extra mispredictions) passed `golden_model.py` (51 retirements). *(local temporary stress test)*
-- Executed full regression across all 22 `.s` programs in `tb/programs/` (Phase 0, 1, 2, 3): **22/22 PASS**.
+- Both 64-entry (`365 cycles`, 10 mispreds) and 4-entry aliased (`377 cycles`, 16 mispreds — exact `+12 cycles` for 6 extra mispredictions) passed `golden_model.py` (51 retirements). *(historical local temporary stress test during PR #9)*
+- Reproducible aliasing stress test added later as `tb/programs/phase2_bp_alias_stress.s`: `E=64` dynamic runs in **45 cycles** (`3/20` = 15.0% mispreds) vs `E=4` aliased **77 cycles** (`19/20` = 95.0% mispreds, exact `+32 cycles` for `+16` extra mispreds), matching static Not-Taken (**77 cycles**, `19/20`).
+- Current full regression across all 35 `.s` programs in `tb/programs/` (Phase 0, 1, 2, 3): **35/35 PASS** (was 22/22 at PR #9 time).
