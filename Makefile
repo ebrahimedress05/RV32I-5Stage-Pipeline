@@ -4,7 +4,14 @@
 VERILATOR  = verilator
 PYTHON     ?= python3
 TOP_MODULE ?= tb_core
-BUILD_DIR  = obj_dir
+BP_DYNAMIC ?= 1
+BP_ENTRIES ?= 64
+
+ifeq ($(BP_DYNAMIC)_$(BP_ENTRIES),1_64)
+  BUILD_DIR = obj_dir
+else
+  BUILD_DIR = obj_dir_bp$(BP_DYNAMIC)_e$(BP_ENTRIES)
+endif
 SIM_BIN    = $(BUILD_DIR)/V$(TOP_MODULE)
 
 PROGRAM    ?= tb/programs/sample_hazards.s
@@ -34,6 +41,7 @@ VFLAGS = --binary --timing --trace --assert -Wall \
          --timescale 1ns/1ps \
          -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
          --top-module $(TOP_MODULE) \
+         -GBP_DYNAMIC=$(BP_DYNAMIC) -GBP_ENTRIES=$(BP_ENTRIES) \
          --Mdir $(BUILD_DIR)
 
 .PHONY: all build test assemble clean
@@ -52,4 +60,4 @@ assemble:
 	$(PYTHON) sw/asm.py $(PROGRAM)
 
 clean:
-	rm -rf $(BUILD_DIR) *.vcd retire_log.txt golden_log.txt
+	rm -rf obj_dir obj_dir_bp* *.vcd retire_log.txt golden_log.txt
