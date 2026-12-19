@@ -9,7 +9,8 @@ module core_top import rv32i_pkg::*; #(
     parameter int CACHE_SETS  = 16,
     parameter int CACHE_BLOCK = 16,
     parameter int CACHE_ASSOC = 1,
-    parameter int MEM_LAT     = 4
+    parameter int MEM_LAT     = 4,
+    parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100  // must match sw/run_test.py
 ) (
     input logic clk,
     input logic rst_n
@@ -20,14 +21,17 @@ module core_top import rv32i_pkg::*; #(
   logic        stall_if, stall_id, bubble_ex;
   logic        mem_stall;
   logic        jump_taken_ex;
+  logic        trap_ex;        // exception on the instruction currently in EX
+  logic        redirect_ex;    // PC must change: jump/branch taken OR trap
+  logic [31:0] redirect_pc_ex; // where the PC goes (jump target or trap vector)
   logic [31:0] jump_target_ex;
 
   if_stage if_stage_inst (
       .clk           (clk),
       .rst_n         (rst_n),
       .stall         (stall_if || mem_stall),
-      .pc_sel_jump   (jump_taken_ex && !mem_stall),
-      .pc_jump_target(jump_target_ex),
+      .pc_sel_jump   (redirect_ex && !mem_stall),
+      .pc_jump_target(redirect_pc_ex),
       .pc_out        (if_pc),
       .instr_out     (if_instr)
   );
@@ -43,7 +47,7 @@ module core_top import rv32i_pkg::*; #(
       ifid_instr_q <= 32'h0000_0013; // NOP
     end else if (mem_stall) begin
       // Freeze IF/ID during cache miss
-    end else if (jump_taken_ex) begin
+    end else if (redirect_ex) begin
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013;
@@ -101,7 +105,7 @@ module core_top import rv32i_pkg::*; #(
         if (idex_rs1_addr_q == wb_rd_addr) idex_rs1_q <= wb_rd_data;
         if (idex_rs2_addr_q == wb_rd_addr) idex_rs2_q <= wb_rd_data;
       end
-    end else if (jump_taken_ex || bubble_ex) begin
+    end else if (redirect_ex || bubble_ex) begin
       idex_valid_q    <= 1'b0;
       idex_ctrl_q     <= '0;
       idex_pc_q       <= 32'd0;
@@ -149,6 +153,13 @@ module core_top import rv32i_pkg::*; #(
       .jump_taken    (jump_taken_ex)
   );
 
+  // ---------------- Precise exceptions (taken in EX) ----------------
+  // illegal / ecall are flagged by id_stage and travel in idex_ctrl_q.
+  // A flushed (wrong-path) instruction has ctrl = '0, so it can never trap.
+  assign trap_ex        = idex_valid_q && (idex_ctrl_q.illegal || idex_ctrl_q.is_ecall);
+  assign redirect_ex    = jump_taken_ex || trap_ex;
+  assign redirect_pc_ex = trap_ex ? TRAP_VECTOR : jump_target_ex; 
+
   // ============== EX/MEM register ==============
   logic        exmem_valid_q;
   logic [31:0] exmem_store_data_q;
@@ -163,8 +174,8 @@ module core_top import rv32i_pkg::*; #(
       exmem_pc4_q        <= 32'd0;
       exmem_rd_addr_q    <= 5'd0;
     end else if (!mem_stall) begin
-      exmem_valid_q      <= idex_valid_q;
-      exmem_ctrl_q       <= idex_ctrl_q;
+      exmem_valid_q      <= idex_valid_q && !trap_ex;   // trapping instr must not retire
+      exmem_ctrl_q       <= trap_ex ? ctrl_t'('0) : idex_ctrl_q;
       exmem_alu_result_q <= ex_alu_result;
       exmem_store_data_q <= ex_store_data;
       exmem_pc4_q        <= idex_pc_q + 32'd4;
