@@ -171,26 +171,40 @@ module core_top import rv32i_pkg::*; #(
   // ---------------- Precise exceptions (taken in EX) ----------------
   // illegal / ecall are flagged by id_stage and travel in idex_ctrl_q.
   // A flushed (wrong-path) instruction has ctrl = '0, so it can never trap.
-  assign trap_ex        = idex_valid_q && (idex_ctrl_q.illegal || idex_ctrl_q.is_ecall || ex_misaligned);
+  assign trap_ex = idex_valid_q && (idex_ctrl_q.illegal || idex_ctrl_q.is_ecall || ex_misaligned);
+
+  // A taken jump/branch to a non word-aligned target: the jump itself retires
+  // (it is NOT killed like trap_ex), but the fetch of the target traps, so the
+  // PC goes to the handler. Matches golden_model.fetch().
+  logic fetch_misaligned_ex;
+  assign fetch_misaligned_ex = jump_taken_ex && (jump_target_ex[1:0] != 2'b00);
+
   assign redirect_ex    = jump_taken_ex || trap_ex;
-  assign redirect_pc_ex = trap_ex ? TRAP_VECTOR : jump_target_ex;
+  assign redirect_pc_ex = (trap_ex || fetch_misaligned_ex) ? TRAP_VECTOR : jump_target_ex;
 
   // ---------------- Trap state (internal, no CSR instructions) ----------------
   // Saved once, when the trap is actually taken (not while stalled by a cache miss).
   logic [31:0] mepc_q, mcause_q, exc_cause_ex;
+  logic        trap_taken_ex;
+
+  assign trap_taken_ex = (trap_ex || fetch_misaligned_ex) && !mem_stall;
 
   always_comb begin
-    if (idex_exc_cause_q != 4'd0)   exc_cause_ex = {28'd0, idex_exc_cause_q}; // tag from ID
-    else if (idex_ctrl_q.mem_write) exc_cause_ex = 32'd6;                     // store address misaligned (EX)
-    else                            exc_cause_ex = 32'd4;                     // load address misaligned (EX)
+    if (trap_ex) begin
+      if (idex_exc_cause_q != 4'd0)   exc_cause_ex = {28'd0, idex_exc_cause_q}; // tag from ID
+      else if (idex_ctrl_q.mem_write) exc_cause_ex = 32'd6;                     // store address misaligned (EX)
+      else                            exc_cause_ex = 32'd4;                     // load address misaligned (EX)
+    end else begin
+      exc_cause_ex = 32'd0;                                                     // instruction address misaligned
+    end
   end
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       mepc_q   <= 32'd0;
       mcause_q <= 32'd0;
-    end else if (trap_ex && !mem_stall) begin
-      mepc_q   <= idex_pc_q;
+    end else if (trap_taken_ex) begin
+      mepc_q   <= trap_ex ? idex_pc_q : jump_target_ex;  // faulting address
       mcause_q <= exc_cause_ex;
     end
   end
@@ -200,15 +214,15 @@ module core_top import rv32i_pkg::*; #(
   logic trap_taken_q;
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) trap_taken_q <= 1'b0;
-    else        trap_taken_q <= trap_ex && !mem_stall;
+    else        trap_taken_q <= trap_taken_ex;
   end
 
   always_ff @(posedge clk) begin
     if (trap_taken_q) begin
-      assert (mcause_q == 32'd2 || mcause_q == 32'd4 ||
+      assert (mcause_q == 32'd0 || mcause_q == 32'd2 || mcause_q == 32'd4 ||
               mcause_q == 32'd6 || mcause_q == 32'd11)
         else $error("mcause_q has illegal value %0d", mcause_q);
-      assert (mepc_q[1:0] == 2'b00)
+      assert (mcause_q == 32'd0 || mepc_q[1:0] == 2'b00)
         else $error("mepc_q not word aligned: 0x%08x", mepc_q);
     end
   end
