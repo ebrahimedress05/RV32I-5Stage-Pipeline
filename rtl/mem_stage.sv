@@ -23,6 +23,12 @@ module mem_stage import rv32i_pkg::*; #(
 
   localparam int VPN_W = 32 - TLB_PAGE_BITS;
 
+  generate
+    if (MEM_LAT < 1) begin : gen_bad_mem_lat
+      $fatal(1, "mem_stage: MEM_LAT (%0d) must be >= 1", MEM_LAT);
+    end
+  endgenerate
+
   // CPU-side memory request
   logic req_valid;
   assign req_valid = valid && (ctrl.mem_read || ctrl.mem_write);

@@ -27,8 +27,7 @@ module branch_predictor #(
   generate
     if ((ENTRIES < 2) || ((ENTRIES & (ENTRIES - 1)) != 0)) begin : gen_invalid_entries
       $fatal(1, "branch_predictor: ENTRIES (%0d) must be a power of 2 and >= 2", ENTRIES);
-    end
-  endgenerate
+    end else begin : gen_bp
 
   // BHT: 2-bit saturating counters (00=SNT, 01=WNT, 10=WT, 11=ST)
   logic [1:0]       bht        [0:ENTRIES-1];
@@ -91,5 +90,8 @@ module branch_predictor #(
       end
     end
   end
+
+    end
+  endgenerate
 
 endmodule : branch_predictor
