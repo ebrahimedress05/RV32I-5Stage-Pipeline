@@ -157,19 +157,39 @@ def assemble(source: str):
         line = re.sub(r"(#|//).*$", "", raw_line).strip()
         if not line:
             continue
+        pending_labels = []
         while ":" in line:
             label, rest = line.split(":", 1)
             label = label.strip()
-            if label in labels:
+            if label in labels or label in pending_labels:
                 raise ValueError(f"Line {lineno}: duplicate label '{label}'")
-            labels[label] = pc
+            pending_labels.append(label)
             line = rest.strip()
         if not line:
+            for lbl in pending_labels:
+                labels[lbl] = pc
             continue
 
         parts = line.split(None, 1)
         op = parts[0].lower()
         args = [a.strip() for a in parts[1].split(",")] if len(parts) > 1 else []
+
+        if op == ".org":
+            # Pad with NOPs up to a byte address (e.g. a trap handler at 0x100)
+            if len(args) != 1 or not args[0]:
+                raise ValueError(f"Line {lineno}: .org expects exactly 1 address argument")
+            target = int(args[0], 0)
+            if target % 4 != 0 or target < pc:
+                raise ValueError(f"Line {lineno}: .org {args[0]} must be word-aligned and >= current PC 0x{pc:x}")
+            while pc < target:
+                items.append((lineno, pc, ".word", ["0x00000013"]))
+                pc += 4
+            for lbl in pending_labels:
+                labels[lbl] = pc
+            continue
+
+        for lbl in pending_labels:
+            labels[lbl] = pc
 
         for eop, eargs in expand_pseudo(op, args):
             items.append((lineno, pc, eop, eargs))

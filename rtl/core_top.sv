@@ -10,6 +10,7 @@ module core_top import rv32i_pkg::*; #(
     parameter int CACHE_BLOCK = 16,
     parameter int CACHE_ASSOC = 1,
     parameter int MEM_LAT     = 4,
+    parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100, // must match sw/run_test.py
     parameter int BP_ENTRIES  = 64,
     parameter int BP_DYNAMIC  = 1
 ) (
@@ -22,6 +23,10 @@ module core_top import rv32i_pkg::*; #(
   logic        stall_if, stall_id, bubble_ex;
   logic        mem_stall;
   logic        jump_taken_ex;
+  logic        trap_ex;        // exception on the instruction currently in EX
+  logic        ex_misaligned;  // load/store address misaligned (from ex_stage)
+  logic        redirect_ex;    // PC must change: jump/branch taken OR trap
+  logic [31:0] redirect_pc_ex; // where the PC goes (jump target or trap vector)
   logic [31:0] jump_target_ex;
 
   // Branch predictor wires
@@ -36,8 +41,8 @@ module core_top import rv32i_pkg::*; #(
       .clk           (clk),
       .rst_n         (rst_n),
       .stall         (stall_if || mem_stall),
-      .pc_sel_jump   (jump_taken_ex && !mem_stall),
-      .pc_jump_target(jump_target_ex),
+      .pc_sel_jump   (redirect_ex && !mem_stall),
+      .pc_jump_target(redirect_pc_ex),
       .pred_taken    (if_pred_taken),
       .pred_target   (if_pred_target),
       .pc_out        (if_pc),
@@ -59,7 +64,7 @@ module core_top import rv32i_pkg::*; #(
       ifid_pred_target_q <= 32'd0;
     end else if (mem_stall) begin
       // Freeze IF/ID during cache miss
-    end else if (jump_taken_ex) begin
+    end else if (redirect_ex) begin
       ifid_valid_q       <= 1'b0;
       ifid_pc_q          <= 32'd0;
       ifid_instr_q       <= 32'h0000_0013;
@@ -98,11 +103,21 @@ module core_top import rv32i_pkg::*; #(
       .ctrl      (id_ctrl)
   );
 
+  // Exception cause tag decided in ID (illegal / ecall). 0 = none.
+  // Misaligned load/store is only known in EX and completes the tag there.
+  logic [3:0] id_exc_cause;
+  always_comb begin
+    if      (id_ctrl.illegal)  id_exc_cause = 4'd2;
+    else if (id_ctrl.is_ecall) id_exc_cause = 4'd11;
+    else                       id_exc_cause = 4'd0;
+  end
+
   // ============== ID/EX register ==============
   logic        idex_valid_q;
   logic [31:0] idex_pc_q, idex_rs1_q, idex_rs2_q, idex_imm_q;
   logic [4:0]  idex_rs1_addr_q, idex_rs2_addr_q, idex_rd_addr_q;
   ctrl_t       idex_ctrl_q;
+  logic [3:0]  idex_exc_cause_q;   // cause tag travelling with the instruction
   logic        idex_pred_taken_q;
   logic [31:0] idex_pred_target_q;
 
@@ -110,6 +125,7 @@ module core_top import rv32i_pkg::*; #(
     if (!rst_n) begin
       idex_valid_q       <= 1'b0;
       idex_ctrl_q        <= '0;
+      idex_exc_cause_q   <= 4'd0;
       idex_pc_q          <= 32'd0;
       idex_rs1_q         <= 32'd0;
       idex_rs2_q         <= 32'd0;
@@ -125,9 +141,10 @@ module core_top import rv32i_pkg::*; #(
         if (idex_rs1_addr_q == wb_rd_addr) idex_rs1_q <= wb_rd_data;
         if (idex_rs2_addr_q == wb_rd_addr) idex_rs2_q <= wb_rd_data;
       end
-    end else if (jump_taken_ex || bubble_ex) begin
+    end else if (redirect_ex || bubble_ex) begin
       idex_valid_q       <= 1'b0;
       idex_ctrl_q        <= '0;
+      idex_exc_cause_q   <= 4'd0;
       idex_pc_q          <= 32'd0;
       idex_rs1_q         <= 32'd0;
       idex_rs2_q         <= 32'd0;
@@ -140,6 +157,7 @@ module core_top import rv32i_pkg::*; #(
     end else begin
       idex_valid_q       <= ifid_valid_q;
       idex_ctrl_q        <= ifid_valid_q ? id_ctrl : '0;
+      idex_exc_cause_q   <= ifid_valid_q ? id_exc_cause : 4'd0;
       idex_pc_q          <= ifid_pc_q;
       idex_rs1_q         <= id_rs1_data;
       idex_rs2_q         <= id_rs2_data;
@@ -158,8 +176,9 @@ module core_top import rv32i_pkg::*; #(
   logic [31:0] exmem_alu_result_q, exmem_pc4_q, exmem_fwd_data, memwb_wb_data_q;
   ctrl_t       exmem_ctrl_q;
 
-  // Update predictor once per resolved conditional branch (not during mem_stall)
-  assign bp_update_en = idex_valid_q && idex_ctrl_q.is_branch && !mem_stall;
+  // Update predictor once per resolved non-trapping conditional branch (not during mem_stall)
+  assign bp_update_en = idex_valid_q && idex_ctrl_q.is_branch
+                        && !trap_ex && !fetch_misaligned_ex && !mem_stall;
 
   // Forward PC+4 for JAL/JALR, otherwise ALU result
   assign exmem_fwd_data = (exmem_ctrl_q.wb_sel == WB_PC4) ? exmem_pc4_q : exmem_alu_result_q;
@@ -180,6 +199,7 @@ module core_top import rv32i_pkg::*; #(
       .store_data       (ex_store_data),
       .jump_target      (jump_target_ex),
       .jump_taken       (jump_taken_ex),
+      .misaligned       (ex_misaligned),
       .branch_taken_out (ex_branch_taken),
       .branch_target_out(ex_branch_target),
       .branch_mispred   (ex_branch_mispred)
@@ -216,6 +236,83 @@ module core_top import rv32i_pkg::*; #(
     end
   end
 
+  // ---------------- Precise exceptions (taken in EX) ----------------
+  // illegal / ecall are flagged by id_stage and travel in idex_ctrl_q.
+  // A flushed (wrong-path) instruction has ctrl = '0, so it can never trap.
+  assign trap_ex = idex_valid_q && (idex_ctrl_q.illegal || idex_ctrl_q.is_ecall || ex_misaligned);
+
+  // A taken jump/branch to a non word-aligned target: the jump itself retires
+  // (it is NOT killed like trap_ex), but the fetch of the target traps, so the
+  // PC goes to the handler. Check actual taken transfer, NOT jump_taken_ex
+  // (which is 0 when the BTB predicted a taken branch correctly).
+  logic fetch_misaligned_ex;
+  assign fetch_misaligned_ex = idex_valid_q && (
+      (idex_ctrl_q.is_jump && (jump_target_ex[1:0] != 2'b00)) ||
+      (ex_branch_taken     && (ex_branch_target[1:0] != 2'b00))
+  );
+
+  assign redirect_ex    = jump_taken_ex || trap_ex || fetch_misaligned_ex;
+  assign redirect_pc_ex = (trap_ex || fetch_misaligned_ex) ? TRAP_VECTOR : jump_target_ex;
+
+  // ---------------- Trap state (internal, no CSR instructions) ----------------
+  // Saved once, when the trap is actually taken (not while stalled by a cache miss).
+  logic [31:0] mepc_q, mcause_q, exc_cause_ex;
+  logic        trap_taken_ex;
+
+  assign trap_taken_ex = (trap_ex || fetch_misaligned_ex) && !mem_stall;
+
+  always_comb begin
+    if (trap_ex) begin
+      if (idex_exc_cause_q != 4'd0)   exc_cause_ex = {28'd0, idex_exc_cause_q}; // tag from ID
+      else if (idex_ctrl_q.mem_write) exc_cause_ex = 32'd6;                     // store address misaligned (EX)
+      else                            exc_cause_ex = 32'd4;                     // load address misaligned (EX)
+    end else begin
+      exc_cause_ex = 32'd0;                                                     // instruction address misaligned
+    end
+  end
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      mepc_q   <= 32'd0;
+      mcause_q <= 32'd0;
+    end else if (trap_taken_ex) begin
+      mepc_q   <= trap_ex ? idex_pc_q : (ex_branch_taken ? ex_branch_target : jump_target_ex);  // faulting address
+      mcause_q <= exc_cause_ex;
+    end
+  end
+
+`ifndef SYNTHESIS
+  // ---------------- Trap-state checks (simulation only) ----------------
+  // The golden model does not compare mepc/mcause, so check them here.
+  logic trap_taken_q;
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) trap_taken_q <= 1'b0;
+    else        trap_taken_q <= trap_taken_ex;
+  end
+
+  always_ff @(posedge clk) begin
+    if (trap_taken_q) begin
+      assert (mcause_q == 32'd0 || mcause_q == 32'd2 || mcause_q == 32'd4 ||
+              mcause_q == 32'd6 || mcause_q == 32'd11)
+        else $error("mcause_q has illegal value %0d", mcause_q);
+      assert (mcause_q == 32'd0 || mepc_q[1:0] == 2'b00)
+        else $error("mepc_q not word aligned: 0x%08x", mepc_q);
+    end
+  end
+
+  // A trap squashes everything younger: EX must be empty the cycle after.
+  always_ff @(posedge clk) begin
+    if (trap_taken_q)
+      assert (!trap_ex)
+        else $error("back-to-back trap: a younger instruction survived the flush");
+  end
+
+  // Visible in the log: one line per trap, for the report.
+  always_ff @(posedge clk) begin
+    if (trap_taken_q)
+      $display("TRAP: mepc=0x%08x mcause=%0d", mepc_q, mcause_q);
+  end
+`endif
   // ============== EX/MEM register ==============
   logic        exmem_valid_q;
   logic [31:0] exmem_store_data_q;
@@ -230,8 +327,8 @@ module core_top import rv32i_pkg::*; #(
       exmem_pc4_q        <= 32'd0;
       exmem_rd_addr_q    <= 5'd0;
     end else if (!mem_stall) begin
-      exmem_valid_q      <= idex_valid_q;
-      exmem_ctrl_q       <= idex_ctrl_q;
+      exmem_valid_q      <= idex_valid_q && !trap_ex;   // trapping instr must not retire
+      exmem_ctrl_q       <= trap_ex ? ctrl_t'('0) : idex_ctrl_q;
       exmem_alu_result_q <= ex_alu_result;
       exmem_store_data_q <= ex_store_data;
       exmem_pc4_q        <= idex_pc_q + 32'd4;
@@ -323,6 +420,7 @@ module core_top import rv32i_pkg::*; #(
       .bubble_ex      (bubble_ex)
   );
 
+`ifndef SYNTHESIS
   // Assert pred_taken never reaches EX on a non-branch/non-jump instruction
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -332,6 +430,7 @@ module core_top import rv32i_pkg::*; #(
         else $fatal(1, "core_top: pred_taken asserted on non-branch/non-jump at PC=0x%08x", idex_pc_q);
     end
   end
+`endif
 
 endmodule : core_top
 

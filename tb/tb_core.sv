@@ -9,7 +9,8 @@ module tb_core #(
     parameter int CACHE_ASSOC = 1,
     parameter int MEM_LAT     = 4,
     parameter int BP_ENTRIES  = 64,
-    parameter int BP_DYNAMIC  = 1
+    parameter int BP_DYNAMIC  = 1,
+    parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100
 );
 
   logic clk   = 1'b0;
@@ -21,7 +22,8 @@ module tb_core #(
       .CACHE_ASSOC(CACHE_ASSOC),
       .MEM_LAT    (MEM_LAT),
       .BP_ENTRIES (BP_ENTRIES),
-      .BP_DYNAMIC (BP_DYNAMIC)
+      .BP_DYNAMIC (BP_DYNAMIC),
+      .TRAP_VECTOR(TRAP_VECTOR)
   ) dut (
       .clk  (clk),
       .rst_n(rst_n)
