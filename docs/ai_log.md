@@ -1805,6 +1805,17 @@ Three more waveforms were captured the same way: `cache_miss` (the trap waits in
 - The course `golden_model.py` raises `OverflowError` in `store()` for `sb`/`sh` when the register value does not fit the access size. The tests use small values instead. Reported as a finding.
 - The supported exception types follow the course `golden_model.py`: illegal instruction, ecall, misaligned load/store, and misaligned jump target at fetch. There are no CSRs, `mepc`/`mcause` are internal registers only, and the trap vector is fixed at 0x100.
 
+### Addendum to Entry 6: follow-ups after merging Part C
+
+**Tool:** Claude (Anthropic), chat interface. Prompts were in Egyptian Arabic and are summarized in English.
+
+| Prompt (summary) | What the AI produced | How we verified / corrected |
+| :--- | :--- | :--- |
+| Review the pushed `feat/exceptions` branch | Found that the added assertions only check that `mcause_q` is a legal value, not the correct one. Showed four wrong-cause / wrong-`mepc` mutations that no test caught. | Proposed that `sw/run_test.py` derive the expected `(mepc, mcause)` from the golden model's `Trap` objects and compare them with the RTL `TRAP:` lines (commit bf75289). After the change all four mutations are caught. |
+| Compare my branch with Part C (`feat/bht-btb-cpi`) | Trial merge showed conflicts in `core_top.sv`, `ex_stage.sv`, `ai_log.md`. Pointed out that with the predictor `jump_taken_ex` only means "jump or mispredicted branch", so `fetch_misaligned_ex` would miss a correctly predicted taken branch to a misaligned target. | Wrote a test that runs the same branch 3 times (BTB miss, then 2 BTB hits). On a naive merge it produced 1 trap instead of 3. The team's merge (commit 6402e36) checks the branch's actual outcome, and `phase2_exc_branch_misaligned.s` covers it. |
+| Is the exceptions part still correct on `main`? | Re-ran the regression on `main` (40/40 PASS) and 9 mutations of the trap logic; all caught. | Results listed in `docs/report_template.md`. |
+
+**Not from the AI:** the `slli/srli/srai` funct7 check in `id_stage.sv` and the changes to `golden_model.py` (store masking and shift validation) were made by a teammate (commit a29bb7c). Against the original course golden model two tests fail: `phase1_store_subword_mask` and `phase2_exc_illegal_shift`.
 
 ---
 
