@@ -6,10 +6,14 @@
 // rename those signals without updating tb/tb_core.sv.
 // ============================================================
 module core_top import rv32i_pkg::*; #(
-    parameter int CACHE_SETS  = 16,
-    parameter int CACHE_BLOCK = 16,
-    parameter int CACHE_ASSOC = 1,
-    parameter int MEM_LAT     = 4,
+    parameter int CACHE_SETS    = 16,
+    parameter int CACHE_BLOCK   = 16,
+    parameter int CACHE_ASSOC   = 1,
+    parameter int MEM_LAT       = 4,
+    parameter int TLB_ENABLE    = 1,
+    parameter int TLB_ENTRIES   = 8,
+    parameter int TLB_PAGE_BITS = 12,
+    parameter int PTW_LAT       = 4,
     parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100, // must match sw/run_test.py
     parameter int BP_ENTRIES  = 64,
     parameter int BP_DYNAMIC  = 1
@@ -340,10 +344,14 @@ module core_top import rv32i_pkg::*; #(
   logic [31:0] mem_rdata;
 
   mem_stage #(
-      .CACHE_SETS (CACHE_SETS),
-      .CACHE_BLOCK(CACHE_BLOCK),
-      .CACHE_ASSOC(CACHE_ASSOC),
-      .MEM_LAT    (MEM_LAT)
+      .CACHE_SETS   (CACHE_SETS),
+      .CACHE_BLOCK  (CACHE_BLOCK),
+      .CACHE_ASSOC  (CACHE_ASSOC),
+      .MEM_LAT      (MEM_LAT),
+      .TLB_ENABLE   (TLB_ENABLE),
+      .TLB_ENTRIES  (TLB_ENTRIES),
+      .TLB_PAGE_BITS(TLB_PAGE_BITS),
+      .PTW_LAT      (PTW_LAT)
   ) mem_stage_inst (
       .clk       (clk),
       .rst_n     (rst_n),

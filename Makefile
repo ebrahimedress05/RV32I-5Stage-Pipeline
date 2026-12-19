@@ -3,20 +3,24 @@
 # ============================================================
 VERILATOR  = verilator
 PYTHON     ?= python3
-TOP_MODULE  ?= tb_core
-BP_DYNAMIC  ?= 1
-BP_ENTRIES  ?= 64
-TRAP_VECTOR ?= 0x100
+TOP_MODULE   ?= tb_core
+BP_DYNAMIC   ?= 1
+BP_ENTRIES   ?= 64
+TRAP_VECTOR  ?= 0x100
+TLB_ENABLE   ?= 1
+TLB_ENTRIES  ?= 8
+TLB_PAGE_BITS ?= 12
+PTW_LAT      ?= 4
 
 TRAP_VECTOR_SV := $(patsubst 0x%,32'h%,$(patsubst 0X%,32'h%,$(TRAP_VECTOR)))
 
 ifeq ($(TOP_MODULE),tb_core)
   TB_SRCS    = tb/tb_core.sv
-  TOP_GFLAGS = -GBP_DYNAMIC=$(BP_DYNAMIC) -GBP_ENTRIES=$(BP_ENTRIES) "-GTRAP_VECTOR=$(TRAP_VECTOR_SV)"
-  ifeq ($(BP_DYNAMIC)_$(BP_ENTRIES)_$(TRAP_VECTOR),1_64_0x100)
+  TOP_GFLAGS = -GBP_DYNAMIC=$(BP_DYNAMIC) -GBP_ENTRIES=$(BP_ENTRIES) "-GTRAP_VECTOR=$(TRAP_VECTOR_SV)" -GTLB_ENABLE=$(TLB_ENABLE) -GTLB_ENTRIES=$(TLB_ENTRIES) -GTLB_PAGE_BITS=$(TLB_PAGE_BITS) -GPTW_LAT=$(PTW_LAT)
+  ifeq ($(BP_DYNAMIC)_$(BP_ENTRIES)_$(TRAP_VECTOR)_$(TLB_ENABLE)_$(TLB_ENTRIES)_$(TLB_PAGE_BITS)_$(PTW_LAT),1_64_0x100_1_8_12_4)
     BUILD_DIR = obj_dir
   else
-    BUILD_DIR = obj_dir_bp$(BP_DYNAMIC)_e$(BP_ENTRIES)_tv$(TRAP_VECTOR)
+    BUILD_DIR = obj_dir_bp$(BP_DYNAMIC)_e$(BP_ENTRIES)_tv$(TRAP_VECTOR)_tlb$(TLB_ENABLE)_te$(TLB_ENTRIES)_tp$(TLB_PAGE_BITS)_pl$(PTW_LAT)
   endif
 else
   TB_SRCS    = tb/$(TOP_MODULE).sv
