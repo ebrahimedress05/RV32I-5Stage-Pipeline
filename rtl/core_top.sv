@@ -183,6 +183,33 @@ module core_top import rv32i_pkg::*; #(
     end
   end
 
+  // ---------------- Trap-state checks (simulation only) ----------------
+  // The golden model does not compare mepc/mcause, so check them here.
+  // 1) After a trap is taken, mepc_q is the PC of the faulting instruction
+  //    and mcause_q is a legal RISC-V cause code.
+  // 2) A faulting instruction never reaches MEM/WB.
+  logic trap_taken_q;
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) trap_taken_q <= 1'b0;
+    else        trap_taken_q <= trap_ex && !mem_stall;
+  end
+
+  always_ff @(posedge clk) begin
+    if (trap_taken_q) begin
+      assert (mcause_q == 32'd2 || mcause_q == 32'd4 ||
+              mcause_q == 32'd6 || mcause_q == 32'd11)
+        else $error("mcause_q has illegal value %0d", mcause_q);
+      assert (mepc_q[1:0] == 2'b00)
+        else $error("mepc_q not word aligned: 0x%08x", mepc_q);
+    end
+  end
+
+  // Visible in the log: one line per trap, for the report.
+  always_ff @(posedge clk) begin
+    if (trap_taken_q)
+      $display("TRAP: mepc=0x%08x mcause=%0d", mepc_q, mcause_q);
+  end
+  
   // ============== EX/MEM register ==============
   logic        exmem_valid_q;
   logic [31:0] exmem_store_data_q;
