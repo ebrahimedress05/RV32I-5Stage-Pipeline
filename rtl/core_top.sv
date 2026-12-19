@@ -16,7 +16,8 @@ module core_top import rv32i_pkg::*; #(
     parameter int PTW_LAT       = 4,
     parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100, // default matches Makefile & sw/run_test.py
     parameter int BP_ENTRIES  = 64,
-    parameter int BP_DYNAMIC  = 1
+    parameter int BP_DYNAMIC  = 1,
+    parameter int ENABLE_ASSERTIONS = 1
 ) (
     input logic clk,
     input logic rst_n
@@ -285,38 +286,6 @@ module core_top import rv32i_pkg::*; #(
     end
   end
 
-`ifndef SYNTHESIS
-  // ---------------- Trap-state checks (simulation only) ----------------
-  // The golden model does not compare mepc/mcause, so check them here.
-  logic trap_taken_q;
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) trap_taken_q <= 1'b0;
-    else        trap_taken_q <= trap_taken_ex;
-  end
-
-  always_ff @(posedge clk) begin
-    if (trap_taken_q) begin
-      assert (mcause_q == 32'd0 || mcause_q == 32'd2 || mcause_q == 32'd4 ||
-              mcause_q == 32'd6 || mcause_q == 32'd11)
-        else $error("mcause_q has illegal value %0d", mcause_q);
-      assert (mcause_q == 32'd0 || mepc_q[1:0] == 2'b00)
-        else $error("mepc_q not word aligned: 0x%08x", mepc_q);
-    end
-  end
-
-  // A trap squashes everything younger: EX must be empty the cycle after.
-  always_ff @(posedge clk) begin
-    if (trap_taken_q)
-      assert (!(trap_ex || fetch_misaligned_ex))
-        else $error("back-to-back trap: a younger instruction survived the flush");
-  end
-
-  // Visible in the log: one line per trap, for the report.
-  always_ff @(posedge clk) begin
-    if (trap_taken_q)
-      $display("TRAP: mepc=0x%08x mcause=%0d", mepc_q, mcause_q);
-  end
-`endif
   // ============== EX/MEM register ==============
   logic        exmem_valid_q;
   logic [31:0] exmem_store_data_q;
@@ -429,13 +398,118 @@ module core_top import rv32i_pkg::*; #(
   );
 
 `ifndef SYNTHESIS
-  // Assert pred_taken never reaches EX on a non-branch instruction
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (rst_n && !mem_stall && idex_valid_q) begin
-      assert (!(idex_pred_taken_q && !idex_ctrl_q.is_branch))
-        else $fatal(1, "core_top: pred_taken asserted on non-branch at PC=0x%08x", idex_pc_q);
+  pipeline_checker #(
+      .ENABLE_ASSERTIONS(ENABLE_ASSERTIONS)
+  ) pipeline_checker_inst (
+      .clk                (clk),
+      .rst_n              (rst_n),
+      .if_pc              (if_pc),
+      .ifid_valid_q       (ifid_valid_q),
+      .ifid_pc_q          (ifid_pc_q),
+      .id_rs1_addr        (id_rs1_addr),
+      .id_rs2_addr        (id_rs2_addr),
+      .id_rs1_data        (id_rs1_data),
+      .id_rs2_data        (id_rs2_data),
+      .idex_valid_q       (idex_valid_q),
+      .idex_pc_q          (idex_pc_q),
+      .idex_ctrl_q        (idex_ctrl_q),
+      .idex_pred_taken_q  (idex_pred_taken_q),
+      .trap_ex            (trap_ex),
+      .fetch_misaligned_ex(fetch_misaligned_ex),
+      .redirect_ex        (redirect_ex),
+      .trap_taken_ex      (trap_taken_ex),
+      .mepc_q             (mepc_q),
+      .mcause_q           (mcause_q),
+      .bp_update_en       (bp_update_en),
+      .exmem_valid_q      (exmem_valid_q),
+      .exmem_ctrl_q       (exmem_ctrl_q),
+      .exmem_pc4_q        (exmem_pc4_q),
+      .mem_stall          (mem_stall),
+      .dmem_we            (mem_stage_inst.dmem_we),
+      .cache_state        (mem_stage_inst.cache_inst.state),
+      .tlb_hit            (mem_stage_inst.tlb_hit),
+      .tlb_fault          (mem_stage_inst.tlb_fault),
+      .memwb_valid_q      (memwb_valid_q),
+      .wb_rd_we           (wb_rd_we)
+  );
+
+  // Functional coverage (Verilator --coverage-user + printed bin vector)
+  logic cov_cache_hit, cov_cache_miss_start, cov_cache_evict, cov_cache_lru_2way;
+  logic cov_tlb_hit_done, cov_tlb_miss_start, cov_tlb_evict;
+  logic cov_btb_hit, cov_btb_alias;
+  logic [1:0] cov_bht_state;
+
+  assign cov_btb_hit        = bp_update_en && bp_inst.gen_bp.btb_valid[bp_inst.gen_bp.upd_idx] &&
+                              (bp_inst.gen_bp.btb_tag[bp_inst.gen_bp.upd_idx] == bp_inst.gen_bp.upd_tag);
+  assign cov_btb_alias      = bp_update_en && bp_inst.gen_bp.btb_valid[bp_inst.gen_bp.upd_idx] &&
+                              (bp_inst.gen_bp.btb_tag[bp_inst.gen_bp.upd_idx] != bp_inst.gen_bp.upd_tag);
+  assign cov_bht_state      = bp_inst.gen_bp.bht[bp_inst.gen_bp.upd_idx];
+
+  assign cov_cache_hit        = mem_stage_inst.cache_inst.req_valid && mem_stage_inst.cache_inst.hit &&
+                                (mem_stage_inst.cache_inst.state == 2'b00);
+  assign cov_cache_miss_start = mem_stage_inst.cache_inst.req_valid && !mem_stage_inst.cache_inst.hit &&
+                                (mem_stage_inst.cache_inst.state == 2'b00);
+  assign cov_cache_evict      = cov_cache_miss_start &&
+                                mem_stage_inst.cache_inst.valid_arr[mem_stage_inst.cache_inst.req_index][mem_stage_inst.cache_inst.victim_way];
+  generate
+    if (CACHE_ASSOC == 2) begin : gen_cov_lru_2way
+      assign cov_cache_lru_2way = cov_cache_evict &&
+                                  mem_stage_inst.cache_inst.valid_arr[mem_stage_inst.cache_inst.req_index][0] &&
+                                  mem_stage_inst.cache_inst.valid_arr[mem_stage_inst.cache_inst.req_index][1];
+    end else begin : gen_cov_lru_dm
+      assign cov_cache_lru_2way = 1'b0;
     end
-  end
+  endgenerate
+
+  assign cov_tlb_hit_done   = (TLB_ENABLE != 0) && mem_stage_inst.req_valid && mem_stage_inst.tlb_hit &&
+                              mem_stage_inst.cache_ready && !mem_stage_inst.tlb_refill_just_done_q;
+  assign cov_tlb_miss_start = (TLB_ENABLE != 0) && !mem_stage_inst.ptw_active_q &&
+                              mem_stage_inst.req_valid && !mem_stage_inst.tlb_hit;
+  assign cov_tlb_evict      = (TLB_ENABLE != 0) && mem_stage_inst.tlb_refill_en &&
+                              !mem_stage_inst.tlb_inst.gen_tlb.found_invalid &&
+                              !mem_stage_inst.tlb_inst.gen_tlb.refill_match;
+
+  func_coverage #(
+      .BP_DYNAMIC (BP_DYNAMIC),
+      .CACHE_ASSOC(CACHE_ASSOC)
+  ) func_coverage_inst (
+      .clk                 (clk),
+      .rst_n               (rst_n),
+      .memwb_valid_q       (memwb_valid_q),
+      .memwb_ctrl_q        (memwb_ctrl_q),
+      .memwb_rd_addr_q     (memwb_rd_addr_q),
+      .idex_valid_q        (idex_valid_q),
+      .idex_ctrl_q         (idex_ctrl_q),
+      .fwd_a_sel           (fwd_a_sel),
+      .fwd_b_sel           (fwd_b_sel),
+      .stall_if            (stall_if),
+      .stall_id            (stall_id),
+      .bubble_ex           (bubble_ex),
+      .bp_update_en        (bp_update_en),
+      .idex_pred_taken_q   (idex_pred_taken_q),
+      .ex_branch_taken     (ex_branch_taken),
+      .ex_branch_mispred   (ex_branch_mispred),
+      .if_btb_hit          (cov_btb_hit),
+      .if_btb_alias        (cov_btb_alias),
+      .ex_bht_state        (cov_bht_state),
+      .trap_ex             (trap_ex),
+      .fetch_misaligned_ex (fetch_misaligned_ex),
+      .trap_taken_ex       (trap_taken_ex),
+      .trap_taken_q        (pipeline_checker_inst.trap_taken_q),
+      .mepc_q              (mepc_q),
+      .mcause_q            (mcause_q),
+      .mem_stall           (mem_stall),
+      .exmem_valid_q       (exmem_valid_q),
+      .exmem_ctrl_q        (exmem_ctrl_q),
+      .cache_hit           (cov_cache_hit),
+      .cache_miss_start    (cov_cache_miss_start),
+      .cache_evict         (cov_cache_evict),
+      .cache_lru_evict_2way(cov_cache_lru_2way),
+      .tlb_req_hit_done    (cov_tlb_hit_done),
+      .tlb_miss_start      (cov_tlb_miss_start),
+      .tlb_evict           (cov_tlb_evict),
+      .ptw_active_q        (mem_stage_inst.ptw_active_q)
+  );
 `endif
 
 endmodule : core_top

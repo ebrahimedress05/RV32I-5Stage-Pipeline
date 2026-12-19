@@ -8,3 +8,5 @@ __pycache__/
 
 obj_dir_*/
 tb/programs/*.hex
+coverage/
+logs/

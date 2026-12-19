@@ -1804,3 +1804,26 @@ Three more waveforms were captured the same way: `cache_miss` (the trap waits in
 - Resume offsets (+4, +8, +12) were wrong in several AI answers and were corrected by running the tests.
 - The course `golden_model.py` raises `OverflowError` in `store()` for `sb`/`sh` when the register value does not fit the access size. The tests use small values instead. Reported as a finding.
 - The supported exception types follow the course `golden_model.py`: illegal instruction, ecall, misaligned load/store, and misaligned jump target at fetch. There are no CSRs, `mepc`/`mcause` are internal registers only, and the trap vector is fixed at 0x100.
+
+
+---
+
+## Entry 7 (Abridged Summary): Bonus Track — Pipeline Assertions & Functional Coverage
+
+> **Note:** This entry is an **abridged summary** of the automated engineering session that implemented the optional Bonus track on branch `feat/bonus-assertions-coverage`. Verbatim user prompts and model replies are not reproduced here.
+
+- **Tool:** Antigravity coding agent (CLI + Verilator 5.020)
+- **What was built:**
+  - `rtl/pipeline_checker.sv` (`` `ifndef SYNTHESIS ``, gated by `ENABLE_ASSERTIONS` via `Makefile` `ASSERTIONS=1|0`): consolidated the 4 prior assertions and `TRAP:` `$display` from `rtl/core_top.sv` and added invariants covering PC alignment, `x0`/WB regfile writes, trap/exception sequencing, `redirect_ex` flush, `mem_stall` hold/drain, branch-predictor gating, and `dmem_we` / `S_WRITEBACK` / TLB invariants (23 `assert` statements total).
+  - `rtl/func_coverage.sv` (`` `ifndef SYNTHESIS ``): 44 functional coverage bins using immediate `cover()` statements (Verilator 5.020 rejects `covergroup`) plus a 44-bit sticky `bins_seen_q` vector printed by `tb/tb_core.sv`.
+  - `tb/tb_core.sv`: added `final` coverage writer guarded by C++ `#if VM_COVERAGE` so both `--coverage` and non-coverage builds compile cleanly.
+  - `Makefile` & `sw/cov_report.py`: added `coverage` and `coverage-report` targets (5 configs: `bp1_e64`, `bp0_e64`, `bp1_e4`, `ca2`, `tlb4`), fixed `merged.dat` type parsing (`\x01page\x02v_<type>/`), and isolated non-default `BUILD_DIR` by `_a$(ASSERTIONS)`.
+  - Tests: added `tb/programs/phase1_cov_rv32i_ops.s` and `tb/programs/phase2_exc_illegal_funct3.s` (`38` → `40` `.s` tests).
+- **Bugs caught and fixed during verification:**
+  - `dmem_we` assertion initially rejected dirty `S_WRITEBACK` evictions triggered by a load miss (`phase3_conflict.s`, `phase2_exc_cache_miss.s`); fixed by checking `cache_state == 2'b01`.
+  - `inst.ebreak` sticky bin missed at simulation end because `$finish` fired on the `MEM/WB` edge before non-blocking `bins_seen_q` updated; fixed by sampling `b_ebreak` at `EX/MEM`.
+  - Runtime `if (VM_COVERAGE)` in `tb_core.sv`'s `final` block failed non-coverage builds (`incomplete type 'class VerilatedCovContext'`); fixed by switching to C++ `#if VM_COVERAGE`.
+- **Verification:**
+  - 3 distinct assertions proved via `/tmp` scratch mutations (EX flush, EX/MEM trap kill, `bp_update_en` `!mem_stall` gating).
+  - Coverage closure: `43/44` → `44/44 (100.0%)` functional bins, `v_line` `87.2%` → `90.9%`, `v_branch` `91.4%` → `92.9%`, `v_toggle` `63.4%`, `200/200 PASS`.
+  - Full regression: `40/40 PASS` across `BP_DYNAMIC=0/1 × BP_ENTRIES=64/4` (`TLB=1`), `BP_DYNAMIC=0/1` (`TLB=0`), `CACHE_ASSOC=2`, `ASSERTIONS=0`; `tb_cache` and `tb_tlb` PASS; `-DSYNTHESIS -Wall` lint 0 warnings.

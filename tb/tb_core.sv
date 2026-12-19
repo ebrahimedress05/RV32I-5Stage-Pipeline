@@ -14,6 +14,7 @@ module tb_core #(
     parameter int PTW_LAT       = 4,
     parameter int BP_ENTRIES    = 64,
     parameter int BP_DYNAMIC    = 1,
+    parameter int ENABLE_ASSERTIONS = 1,
     parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100
 );
 
@@ -31,6 +32,7 @@ module tb_core #(
       .PTW_LAT      (PTW_LAT),
       .BP_ENTRIES   (BP_ENTRIES),
       .BP_DYNAMIC   (BP_DYNAMIC),
+      .ENABLE_ASSERTIONS(ENABLE_ASSERTIONS),
       .TRAP_VECTOR(TRAP_VECTOR)
   ) dut (
       .clk  (clk),
@@ -122,6 +124,9 @@ module tb_core #(
                  CACHE_SETS, CACHE_BLOCK, CACHE_ASSOC,
                  hits, misses, hit_rate, stalls, total_ret,
                  cpi_actual, cpi_base, cpi_impact);
+        $display("[BONUS FUNC COV] bins=%011h hit=%0d/44",
+                 dut.func_coverage_inst.bins_seen_q,
+                 $countones(dut.func_coverage_inst.bins_seen_q));
         $finish;
       end else begin
         retired_instrs <= retired_instrs + 1;
@@ -136,6 +141,12 @@ module tb_core #(
       end
     end
   end
+
+`ifdef VERILATOR
+  final begin
+    $c("\n#if VM_COVERAGE\nVerilated::threadContextp()->coveragep()->write(\"logs/coverage.dat\");\n#endif\n");
+  end
+`endif
 
 endmodule : tb_core
 
