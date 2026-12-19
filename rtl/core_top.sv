@@ -10,7 +10,7 @@ module core_top import rv32i_pkg::*; #(
     parameter int CACHE_BLOCK = 16,
     parameter int CACHE_ASSOC = 1,
     parameter int MEM_LAT     = 4,
-    parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100, // must match sw/run_test.py
+    parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100, // default matches Makefile & sw/run_test.py
     parameter int BP_ENTRIES  = 64,
     parameter int BP_DYNAMIC  = 1
 ) (
@@ -24,6 +24,7 @@ module core_top import rv32i_pkg::*; #(
   logic        mem_stall;
   logic        jump_taken_ex;
   logic        trap_ex;        // exception on the instruction currently in EX
+  logic        fetch_misaligned_ex; // taken jump/branch target not word-aligned
   logic        ex_misaligned;  // load/store address misaligned (from ex_stage)
   logic        redirect_ex;    // PC must change: jump/branch taken OR trap
   logic [31:0] redirect_pc_ex; // where the PC goes (jump target or trap vector)
@@ -245,7 +246,6 @@ module core_top import rv32i_pkg::*; #(
   // (it is NOT killed like trap_ex), but the fetch of the target traps, so the
   // PC goes to the handler. Check actual taken transfer, NOT jump_taken_ex
   // (which is 0 when the BTB predicted a taken branch correctly).
-  logic fetch_misaligned_ex;
   assign fetch_misaligned_ex = idex_valid_q && (
       (idex_ctrl_q.is_jump && (jump_target_ex[1:0] != 2'b00)) ||
       (ex_branch_taken     && (ex_branch_target[1:0] != 2'b00))
@@ -303,7 +303,7 @@ module core_top import rv32i_pkg::*; #(
   // A trap squashes everything younger: EX must be empty the cycle after.
   always_ff @(posedge clk) begin
     if (trap_taken_q)
-      assert (!trap_ex)
+      assert (!(trap_ex || fetch_misaligned_ex))
         else $error("back-to-back trap: a younger instruction survived the flush");
   end
 
@@ -421,13 +421,11 @@ module core_top import rv32i_pkg::*; #(
   );
 
 `ifndef SYNTHESIS
-  // Assert pred_taken never reaches EX on a non-branch/non-jump instruction
+  // Assert pred_taken never reaches EX on a non-branch instruction
   always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      // No check during reset
-    end else if (!mem_stall && idex_valid_q) begin
-      assert (!(idex_pred_taken_q && !idex_ctrl_q.is_branch && !idex_ctrl_q.is_jump))
-        else $fatal(1, "core_top: pred_taken asserted on non-branch/non-jump at PC=0x%08x", idex_pc_q);
+    if (rst_n && !mem_stall && idex_valid_q) begin
+      assert (!(idex_pred_taken_q && !idex_ctrl_q.is_branch))
+        else $fatal(1, "core_top: pred_taken asserted on non-branch at PC=0x%08x", idex_pc_q);
     end
   end
 `endif
