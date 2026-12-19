@@ -21,7 +21,8 @@ def main():
     parser.add_argument("program", help="Path to .s or .hex test program")
     parser.add_argument("--sim", default="obj_dir/Vtb_core", help="Path to Verilator binary")
     parser.add_argument("--max-cycles", type=int, default=1000)
-    parser.add_argument("--trap-vector", default=None, help="Optional Phase 2 trap handler PC")
+    parser.add_argument("--trap-vector", default="0x100",
+                        help="Trap handler PC; must match TRAP_VECTOR in rtl/core_top.sv (default 0x100)")
     args = parser.parse_args()
 
     prog_path = args.program
