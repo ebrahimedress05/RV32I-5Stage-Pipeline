@@ -63,26 +63,37 @@
 
 ### 2.1 Design Summary
 * **Exceptions:** Explain how illegal instructions, `ECALL`, and misaligned memory accesses trigger precise pipeline flushes and PC redirect to your handler address.
-* **Branch Predictor:** Describe your `rtl/branch_predictor.sv` architecture (BHT size, 2-bit saturating counter FSM, BTB structure, and misprediction recovery).
+* **Branch Predictor (`rtl/branch_predictor.sv`):** Parameterized 64-entry 2-bit saturating counter BHT (init `01` WNT) + 64-entry direct-mapped tagged BTB (valid + 24-bit tag `pc[31:8]` + 32-bit target), with compile-time `BP_DYNAMIC` toggle (`1` Dynamic / `0` Static). `IF` predicts taken with 0-cycle penalty on `btb_hit && bht[idx][1]`; `EX` flags `branch_mispred` on outcome/target mismatch, triggers a 2-cycle flush, and recovers to `branch_target` or `PC+4`. All BHT/BTB updates and counters are gated by `!mem_stall`.
 
 ### 2.2 Verification Testbenches, Test Cases & CPI Comparison
 | Test File (`.s`) | Target Scenario (Branch / Exception / Shadow) | Expected Behavior | Status (PASS/FAIL) |
 | :--- | :--- | :--- | :---: |
-| `tb/programs/sample_branch.s` | Loop branch (`BNE`) | `mem[4] == 15` | |
+| `tb/programs/sample_branch.s` | Loop branch (`BNE`) | `mem[4] == 15`; matches golden (14 retirements) | PASS |
+| `tb/programs/phase2_bp_loop.s` | 50-iteration steady loop (`BNE`) | 2 mispreds (cold + exit, 4.0%); matches golden (103 retirements) | PASS |
+| `tb/programs/phase2_bp_nested.s` | Nested loops (8x5 `BNE`) | 2-bit hysteresis reduces exit/re-entry penalty; matches golden (112 retirements) | PASS |
+| `tb/programs/phase2_bp_alternating.s` | Alternating branch (`T/NT`) + loop | Tests BHT hysteresis; matches golden (64 retirements) | PASS |
 | `tb/programs/...` | Exception inside branch shadow | No wrong-path retirement | |
 
 **Static (Always Not-Taken) vs. Dynamic (2-Bit Predictor) Comparison:**
 
 | Benchmark | Predictor Type | Total Cycles | Retired Instrs | CPI | Misprediction Rate (%) |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| | Static Not-Taken | | | | |
-| | Dynamic 2-Bit + BTB | | | | |
+| `sample_branch.s` | Static Not-Taken | 52 | 20 | 2.60 | 80.0% (4/5) |
+| `sample_branch.s` | Dynamic 2-Bit + BTB | 48 | 20 | 2.40 | 40.0% (2/5) |
+| `phase2_bp_loop.s` | Static Not-Taken | 255 | 154 | 1.66 | 98.0% (49/50) |
+| `phase2_bp_loop.s` | Dynamic 2-Bit + BTB | 161 | 154 | 1.05 | 4.0% (2/50) |
+| `phase2_bp_nested.s` | Static Not-Taken | 264 | 167 | 1.58 | 87.0% (47/54) |
+| `phase2_bp_nested.s` | Dynamic 2-Bit + BTB | 188 | 167 | 1.13 | 16.7% (9/54) |
+| `phase2_bp_alternating.s` | Static Not-Taken | 196 | 115 | 1.70 | 78.0% (39/50) |
+| `phase2_bp_alternating.s` | Dynamic 2-Bit + BTB | 144 | 115 | 1.25 | 26.0% (13/50) |
+
+* **Evidence:** Waveforms `WFs/Phase_2/bp_dynamic_hits.png` (0-cycle hits) and `WFs/Phase_2/bp_dynamic_exit_recovery.png` (2-cycle exit recovery to `0x18`); pass logs `Results/phase2_bp_static_PASS.png` and `Results/phase2_bp_dynamic_PASS.png` (20/20 regression PASS).
 
 ### 2.3 Explicit AI Usage (Phase 2)
-* **Tool(s) Used:**
-* **Prompts / Questions Asked:** (e.g., corner-case exception-in-branch-shadow scenarios)
-* **AI Output Summary:**
-* **Verification & Corrections:** Which AI-proposed scenarios were actually reachable in your microarchitecture, and how did you verify them in simulation?
+* **Tool(s) Used:** Gemini (Google), chat interface (Dynamic Branch Prediction — see `docs/ai_log_bp.md`).
+* **Prompts / Questions Asked:** Parameterized 2-bit BHT + tagged BTB design, `IF`/`EX`/`core_top` integration, Static vs. Dynamic CPI benchmarks, GTKWave inspection, and corner-case stress testing.
+* **AI Output Summary:** Generated `rtl/branch_predictor.sv`, pipeline redirect/recovery wiring, `[PHASE2 BP STATS]` counters, and `phase2_bp_*.s` benchmarks.
+* **Verification & Corrections:** Verified 20/20 regression tests against `sw/golden_model.py`, inspected GTKWave waveforms, fixed Verilator `-Wall` `WIDTHTRUNC` by changing `BP_DYNAMIC`/`ENABLE_DYNAMIC` from `bit` to `int`, and stress-tested forced 4-entry BTB aliasing (`-GBP_ENTRIES=4`) with cache-miss + load-use stalls.
 
 ---
 

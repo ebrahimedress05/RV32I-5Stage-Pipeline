@@ -7,7 +7,9 @@ module tb_core #(
     parameter int CACHE_SETS  = 16,
     parameter int CACHE_BLOCK = 16,
     parameter int CACHE_ASSOC = 1,
-    parameter int MEM_LAT     = 4
+    parameter int MEM_LAT     = 4,
+    parameter int BP_ENTRIES  = 64,
+    parameter int BP_DYNAMIC  = 1
 );
 
   logic clk   = 1'b0;
@@ -17,7 +19,9 @@ module tb_core #(
       .CACHE_SETS (CACHE_SETS),
       .CACHE_BLOCK(CACHE_BLOCK),
       .CACHE_ASSOC(CACHE_ASSOC),
-      .MEM_LAT    (MEM_LAT)
+      .MEM_LAT    (MEM_LAT),
+      .BP_ENTRIES (BP_ENTRIES),
+      .BP_DYNAMIC (BP_DYNAMIC)
   ) dut (
       .clk  (clk),
       .rst_n(rst_n)
@@ -70,21 +74,29 @@ module tb_core #(
     end else if (dut.memwb_valid_q) begin
       if (dut.memwb_ctrl_q.is_ebreak) begin
         int hits, misses, stalls, total_acc, total_ret;
-        real hit_rate, cpi_actual, cpi_base, cpi_impact;
+        int branches, mispreds;
+        real hit_rate, cpi_actual, cpi_base, cpi_impact, mispred_rate;
 
-        hits       = int'(dut.mem_stage_inst.cache_inst.hit_count);
-        misses     = int'(dut.mem_stage_inst.cache_inst.miss_count);
-        stalls     = int'(dut.mem_stage_inst.cache_inst.stall_cycles);
-        total_acc  = hits + misses;
-        total_ret  = retired_instrs + 1;
-        hit_rate   = (total_acc > 0) ? (100.0 * real'(hits) / real'(total_acc)) : 0.0;
-        cpi_actual = real'(cycle_count) / real'(total_ret);
-        cpi_base   = real'(cycle_count - stalls) / real'(total_ret);
-        cpi_impact = real'(stalls) / real'(total_ret);
+        hits         = int'(dut.mem_stage_inst.cache_inst.hit_count);
+        misses       = int'(dut.mem_stage_inst.cache_inst.miss_count);
+        stalls       = int'(dut.mem_stage_inst.cache_inst.stall_cycles);
+        total_acc    = hits + misses;
+        total_ret    = retired_instrs + 1;
+        hit_rate     = (total_acc > 0) ? (100.0 * real'(hits) / real'(total_acc)) : 0.0;
+        cpi_actual   = real'(cycle_count) / real'(total_ret);
+        cpi_base     = real'(cycle_count - stalls) / real'(total_ret);
+        cpi_impact   = real'(stalls) / real'(total_ret);
+        branches     = int'(dut.bp_branch_count);
+        mispreds     = int'(dut.bp_mispred_count);
+        mispred_rate = (branches > 0) ? (100.0 * real'(mispreds) / real'(branches)) : 0.0;
 
         $fclose(trace_fd);
         $display("tb_core: EBREAK retired at PC=0x%08h after %0d cycles (%s)",
                  retire_pc, cycle_count, program_hex);
+        $display("[PHASE2 BP STATS | MODE=%s ENTRIES=%0d] Cycles=%0d | Retired=%0d | CPI=%0.2f (Base=%0.2f) | Branches=%0d Mispreds=%0d MispredRate=%0.1f%%",
+                 (BP_DYNAMIC != 0) ? "Dynamic_2Bit_BTB" : "Static_NotTaken",
+                 BP_ENTRIES, cycle_count, total_ret, cpi_actual, cpi_base,
+                 branches, mispreds, mispred_rate);
         $display("[PHASE3 STATS | SETS=%0d BLOCK=%0dB ASSOC=%0d] Hits=%0d Misses=%0d HitRate=%0.1f%% | StallCycles=%0d | Retired=%0d | CPI=%0.2f (Base=%0.2f, DeltaCPI=+%0.2f)",
                  CACHE_SETS, CACHE_BLOCK, CACHE_ASSOC,
                  hits, misses, hit_rate, stalls, total_ret,
@@ -105,3 +117,4 @@ module tb_core #(
   end
 
 endmodule : tb_core
+
