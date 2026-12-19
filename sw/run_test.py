@@ -30,21 +30,31 @@ def cause_code(msg):
     return 2                                     # every illegal-* trap
 
 
-def golden_traps(hex_path, trap_vector, max_instrs):
-    """Run the golden model again and list every trap as (mepc, mcause).
-    The golden model has no CSRs, so this is the independent expected value
-    for the RTL's mepc_q / mcause_q."""
-    core = gm.RV32ICore(gm.load_hex(hex_path), trap_vector=int(trap_vector, 0))
+def run_golden(hex_path, trap_vector, max_instrs, out_path="golden_log.txt"):
+    """Run the golden model once, write golden_log.txt, and return (lines, traps).
+    The golden model has no CSRs, so the collected (mepc, mcause) list serves as
+    the independent expected value for the RTL's mepc_q / mcause_q."""
+    tv = int(trap_vector, 0) if trap_vector is not None else None
+    core = gm.RV32ICore(gm.load_hex(hex_path), trap_vector=tv)
     traps = []
     for _ in range(max_instrs):
         try:
             core.step()
-        except gm.Halt:
+        except gm.Halt as h:
+            print(f"golden_model: halted ({h})")
             break
         except gm.Trap as t:
             traps.append((t.pc, cause_code(t.cause)))
-            core.pc = core.trap_vector
-    return traps
+            if core.trap_vector is not None:
+                core.pc = core.trap_vector
+            else:
+                print(f"golden_model: trap ({t})", file=sys.stderr)
+                break
+    golden_lines = [line + "\n" for line in core.log_lines]
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.writelines(golden_lines)
+    print(f"golden_model: {len(golden_lines)} retirements written to {out_path}")
+    return golden_lines, traps
 
 
 def main():
@@ -81,17 +91,7 @@ def main():
     sim.check_returncode()
 
     print(f"== Running golden model on {hex_path} ==")
-    gm_cmd = [
-        sys.executable, "sw/golden_model.py", hex_path,
-        "--max-instrs", str(args.max_cycles),
-        "--out", "golden_log.txt",
-    ]
-    if args.trap_vector is not None:
-        gm_cmd += ["--trap-vector", args.trap_vector]
-    subprocess.run(gm_cmd, check=True)
-
-    with open("golden_log.txt", "r", encoding="utf-8") as f:
-        golden_lines = f.readlines()
+    golden_lines, gold_traps = run_golden(hex_path, args.trap_vector, args.max_cycles)
     with open("retire_log.txt", "r", encoding="utf-8") as f:
         rtl_lines = f.readlines()
 
@@ -105,7 +105,6 @@ def main():
     rtl_traps = [(int(a, 16), int(b)) for a, b in
                  re.findall(r"^(?:tb_core: )?TRAP:? mepc=0x([0-9a-fA-F]+) mcause=(\d+)",
                             sim.stdout, re.M)]
-    gold_traps = golden_traps(hex_path, args.trap_vector or "0x100", args.max_cycles)
     traps_ok = (rtl_traps == gold_traps)
 
     if not diff and traps_ok:
