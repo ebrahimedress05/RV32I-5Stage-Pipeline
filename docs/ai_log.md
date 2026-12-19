@@ -656,3 +656,8 @@ Or press **Ctrl+Shift+R** (Reload Waveform) inside the open window.
 
 Send me the numbers or a screenshot if the cycle table doesn't match what you see, and I'll help you work out why.
 ````
+---
+
+# AI Usage Log: Phase 2 Dynamic Branch Predictor (2-Bit BHT + Tagged BTB)
+
+See [`docs/ai_log_bp.md`](./ai_log_bp.md) for the complete Phase 2 dynamic branch predictor, CPI benchmarking, waveform verification, and stress-testing AI usage log.
