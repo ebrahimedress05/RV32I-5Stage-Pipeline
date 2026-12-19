@@ -83,7 +83,7 @@ class RV32ICore:
         nbytes = {0: 1, 1: 2, 2: 4}[size]
         if addr % nbytes != 0:
             raise Trap(f"store address misaligned (0x{addr:08x})", self.pc)
-        self.mem[addr:addr + nbytes] = to_u32(value).to_bytes(nbytes, "little")
+        self.mem[addr:addr + nbytes] = (value & ((1 << (8 * nbytes)) - 1)).to_bytes(nbytes, "little")
 
     def log_reg_write(self, pc, rd, value):
         if rd != 0:
@@ -153,11 +153,15 @@ class RV32ICore:
                 0x2: lambda: int(sext(a, 32) < imm_i),
                 0x3: lambda: int(a < to_u32(imm_i)),
                 0x1: lambda: to_u32(a << shamt),
-                0x5: lambda: (a >> shamt) if (funct7 & 0x20) == 0
+                0x5: lambda: (a >> shamt) if funct7 == 0x00
                              else to_u32(sext(a, 32) >> shamt),
             }
             if funct3 not in ops:
                 raise Trap(f"illegal I-type funct3={funct3}", pc)
+            if funct3 == 0x1 and funct7 != 0x00:
+                raise Trap(f"illegal SLLI funct7={funct7:#x}", pc)
+            if funct3 == 0x5 and funct7 not in (0x00, 0x20):
+                raise Trap(f"illegal SRLI/SRAI funct7={funct7:#x}", pc)
             result = ops[funct3]()
             self.write_reg(rd, result)
             self.log_reg_write(pc, rd, result)
