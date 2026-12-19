@@ -26,7 +26,7 @@ Requested a parameterized SystemVerilog dynamic branch predictor (`rtl/branch_pr
 Requested assembly benchmarks (`tb/programs/phase2_bp_loop.s`, `phase2_bp_nested.s`, `phase2_bp_alternating.s`) using only supported assembler instructions to compare Static Not-Taken vs. Dynamic 2-Bit + BTB CPI, plus GTKWave signal lists and timestamps to capture both 0-cycle hits and loop-exit misprediction recovery.
 
 ### AI Output Summary
-- Generated 3 benchmarks covering steady loops (50 iterations), nested loops (8 × 5), and alternating branch patterns, and ran both modes against `sw/golden_model.py`.
+- Generated 3 benchmarks covering steady loops (50 iterations), nested loops (6 × 8), and alternating branch patterns, and ran both modes against `sw/golden_model.py`.
 - Guided GTKWave inspection of `if_pc`, `if_pred_taken`, `if_pred_target`, `idex_pc_q`, `ex_branch_taken`, `ex_branch_mispred`, `jump_taken_ex`, `bp_branch_count`, and `bp_mispred_count`.
 
 ### Verification Results
@@ -46,5 +46,5 @@ Asked to verify that the predictor does not break any existing pipeline function
 
 ### AI Output Summary & Verification
 - Built and ran a stress test combining: (1) a tight 2-instruction loop (same branch in `IF` and `EX` simultaneously), (2) `lw` cache-miss stalls (`mem_stall`) + load-use stalls directly feeding a branch, (3) back-to-back branches with a wrong-path `jal` in the shadow, (4) signed vs. unsigned (`blt`/`bltu`) negative loops, and (5) forced BTB/BHT aliasing with `-GBP_ENTRIES=4`.
-- Both 64-entry (`365 cycles`, 10 mispreds) and 4-entry aliased (`377 cycles`, 16 mispreds — exact `+12 cycles` for 6 extra mispredictions) passed `golden_model.py` (51 retirements).
-- Executed full regression across all 20 `.s` programs in `tb/programs/` (Phase 0, 1, 2, 3): **20/20 PASS**.
+- Both 64-entry (`365 cycles`, 10 mispreds) and 4-entry aliased (`377 cycles`, 16 mispreds — exact `+12 cycles` for 6 extra mispredictions) passed `golden_model.py` (51 retirements). *(local temporary stress test)*
+- Executed full regression across all 22 `.s` programs in `tb/programs/` (Phase 0, 1, 2, 3): **22/22 PASS**.
