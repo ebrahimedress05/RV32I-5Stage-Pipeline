@@ -72,7 +72,8 @@
 | `tb/programs/phase2_bp_loop.s` | 50-iteration steady loop (`BNE`) | 2 mispreds (cold + exit, 4.0%); matches golden (103 retirements) | PASS |
 | `tb/programs/phase2_bp_nested.s` | Nested loops (6x8 `BLT`) | 2-bit hysteresis reduces exit/re-entry penalty; matches golden (112 retirements) | PASS |
 | `tb/programs/phase2_bp_alternating.s` | Alternating branch (`T/NT`) + loop | Tests BHT hysteresis; matches golden (64 retirements) | PASS |
-| `tb/programs/...` | Exception inside branch shadow | No wrong-path retirement | |
+| `tb/programs/phase2_bp_alias_stress.s` | Forced BTB/BHT aliasing (`0x10` vs `0x20`, `E=4` vs `E=64`) | `E=64`: 45 cyc (3/20 mispreds); `E=4`: 77 cyc (19/20 mispreds); matches golden (15 retirements) | PASS |
+| `tb/programs/phase2_exc_*.s` | Precise exceptions (ecall, illegal, misaligned load/store/fetch/branch, wrongpath, cache-miss, load-use, two-in-flight, illegal shift) | Matches golden + `mepc`/`mcause` checks (TODO: fill detailed table & waveforms) | PASS |
 
 **Static (Always Not-Taken) vs. Dynamic (2-Bit Predictor) Comparison:**
 
@@ -86,14 +87,17 @@
 | `phase2_bp_nested.s` | Dynamic 2-Bit + BTB | 188 | 167 | 1.13 | 16.7% (9/54) |
 | `phase2_bp_alternating.s` | Static Not-Taken | 196 | 115 | 1.70 | 78.0% (39/50) |
 | `phase2_bp_alternating.s` | Dynamic 2-Bit + BTB | 144 | 115 | 1.25 | 26.0% (13/50) |
+| `phase2_bp_alias_stress.s` | Dynamic 2-Bit + BTB (`E=64`) | 45 | 36 | 1.25 | 15.0% (3/20) |
+| `phase2_bp_alias_stress.s` | Dynamic 2-Bit + BTB (`E=4`, aliased) | 77 | 36 | 2.14 | 95.0% (19/20) |
+| `phase2_bp_alias_stress.s` | Static Not-Taken (`E=64`) | 77 | 36 | 2.14 | 95.0% (19/20) |
 
-* **Evidence:** Waveforms `WFs/Phase_2/bp_dynamic_hits.png` (0-cycle hits) and `WFs/Phase_2/bp_dynamic_exit_recovery.png` (2-cycle exit recovery to `0x18`); pass logs `Results/phase2_bp_static_PASS.png` and `Results/phase2_bp_dynamic_PASS.png` (22/22 regression PASS).
+* **Evidence:** Waveforms `WFs/Phase_2/bp_dynamic_hits.png` (0-cycle hits) and `WFs/Phase_2/bp_dynamic_exit_recovery.png` (2-cycle exit recovery to `0x18`); pass logs `Results/phase2_bp_static_PASS.png` and `Results/phase2_bp_dynamic_PASS.png` (historical PR #9 snapshot; current suite is **35/35 PASS** across `BP_DYNAMIC=0/1` × `BP_ENTRIES=4/64` and `CACHE_ASSOC=2`).
 
 ### 2.3 Explicit AI Usage (Phase 2)
 * **Tool(s) Used:** Gemini (Google), chat interface (Dynamic Branch Prediction — see `docs/ai_log_bp.md`).
 * **Prompts / Questions Asked:** Parameterized 2-bit BHT + tagged BTB design, `IF`/`EX`/`core_top` integration, Static vs. Dynamic CPI benchmarks, GTKWave inspection, and corner-case stress testing.
 * **AI Output Summary:** Generated `rtl/branch_predictor.sv`, pipeline redirect/recovery wiring, `[PHASE2 BP STATS]` counters, and `phase2_bp_*.s` benchmarks.
-* **Verification & Corrections:** Verified 22/22 regression tests against `sw/golden_model.py`, inspected GTKWave waveforms, fixed Verilator `-Wall` `WIDTHTRUNC` by changing `BP_DYNAMIC`/`ENABLE_DYNAMIC` from `bit` to `int`, and stress-tested forced 4-entry BTB aliasing (`-GBP_ENTRIES=4`) with cache-miss + load-use stalls.
+* **Verification & Corrections:** Verified **35/35** regression tests against `sw/golden_model.py` (including `phase2_bp_alias_stress.s` for reproducible 4-entry aliasing), inspected GTKWave waveforms, and fixed Verilator `-Wall` `WIDTHTRUNC` by changing `BP_DYNAMIC`/`ENABLE_DYNAMIC` from `bit` to `int`. *(TODO: complete Phase 0, 1, 2-Exceptions, 3, and Bonus report sections with real data/waveforms.)*
 
 ---
 

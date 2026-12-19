@@ -92,8 +92,24 @@ module id_stage import rv32i_pkg::*; (
           3'b100:  ctrl.alu_op = ALU_XOR;
           3'b010:  ctrl.alu_op = ALU_SLT;
           3'b011:  ctrl.alu_op = ALU_SLTU;
-          3'b001:  ctrl.alu_op = ALU_SLL;
-          3'b101:  ctrl.alu_op = funct7[5] ? ALU_SRA : ALU_SRL;
+          3'b001: begin // SLLI requires funct7 == 7'b0000000
+            if (funct7 == 7'b0000000) begin
+              ctrl.alu_op = ALU_SLL;
+            end else begin
+              ctrl.illegal   = 1'b1;
+              ctrl.reg_write = 1'b0;
+            end
+          end
+          3'b101: begin // SRLI (0000000) / SRAI (0100000)
+            if (funct7 == 7'b0000000) begin
+              ctrl.alu_op = ALU_SRL;
+            end else if (funct7 == 7'b0100000) begin
+              ctrl.alu_op = ALU_SRA;
+            end else begin
+              ctrl.illegal   = 1'b1;
+              ctrl.reg_write = 1'b0;
+            end
+          end
           default: begin
             ctrl.illegal   = 1'b1;
             ctrl.reg_write = 1'b0;

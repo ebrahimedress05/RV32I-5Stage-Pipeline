@@ -96,7 +96,7 @@ module tb_core #(
         $display("tb_core: EBREAK retired at PC=0x%08h after %0d cycles (%s)",
                  retire_pc, cycle_count, program_hex);
         $display("[PHASE2 BP STATS | MODE=%s ENTRIES=%0d] Cycles=%0d | Retired=%0d | CPI=%0.2f (Base=%0.2f) | Branches=%0d Mispreds=%0d MispredRate=%0.1f%%",
-                 (BP_DYNAMIC != 0) ? "Dynamic_2Bit_BTB" : "Static_NotTaken",
+                 (BP_DYNAMIC != 0) ? "Dynamic_2Bit_BTB" : "Static_Not_Taken",
                  BP_ENTRIES, cycle_count, total_ret, cpi_actual, cpi_base,
                  branches, mispreds, mispred_rate);
         $display("[PHASE3 STATS | SETS=%0d BLOCK=%0dB ASSOC=%0d] Hits=%0d Misses=%0d HitRate=%0.1f%% | StallCycles=%0d | Retired=%0d | CPI=%0.2f (Base=%0.2f, DeltaCPI=+%0.2f)",

@@ -34,6 +34,17 @@ module cache #(
     localparam int WORD_CNT_BITS   = (WORDS_PER_BLOCK > 1) ? $clog2(WORDS_PER_BLOCK) : 1;
     localparam int WAY_BITS        = (ASSOC > 1) ? $clog2(ASSOC) : 1;
 
+    generate
+        if ((ASSOC != 1) && (ASSOC != 2)) begin : gen_bad_assoc
+            $fatal(1, "cache: ASSOC (%0d) must be 1 or 2", ASSOC);
+        end else if ((NUM_SETS < 1) || ((NUM_SETS & (NUM_SETS - 1)) != 0)) begin : gen_bad_sets
+            $fatal(1, "cache: NUM_SETS (%0d) must be a power of 2 and >= 1", NUM_SETS);
+        end else if ((BLOCK_SIZE < 4) || ((BLOCK_SIZE & (BLOCK_SIZE - 1)) != 0)) begin : gen_bad_block
+            $fatal(1, "cache: BLOCK_SIZE (%0d) must be a power of 2 and >= 4", BLOCK_SIZE);
+        end else begin : gen_cache
+        end
+    endgenerate
+
     // Address breakdown
     logic [TAG_BITS-1:0]    req_tag;
     logic [INDEX_BITS-1:0]  req_index;
