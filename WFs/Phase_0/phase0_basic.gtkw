@@ -1,0 +1,40 @@
+[*]
+[*] GTKWave save file — Phase 0 baseline hazard-free datapath
+[*] Generate VCD: make test PROGRAM=tb/programs/phase0_basic.s
+[*] Open: gtkwave dump.vcd WFs/Phase_0/phase0_basic.gtkw
+[*]
+[dumpfile] "dump.vcd"
+[timestart] 0
+[size] 1440 860
+[pos] -1 -1
+*-18.000000 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+@28
+TOP.tb_core.dut.clk
+TOP.tb_core.dut.rst_n
+@22
+TOP.tb_core.dut.if_pc[31:0]
+@28
+TOP.tb_core.dut.ifid_valid_q
+@22
+TOP.tb_core.dut.ifid_pc_q[31:0]
+@28
+TOP.tb_core.dut.idex_valid_q
+@22
+TOP.tb_core.dut.idex_pc_q[31:0]
+TOP.tb_core.dut.ex_alu_result[31:0]
+@28
+TOP.tb_core.dut.exmem_valid_q
+@22
+TOP.tb_core.dut.exmem_pc4_q[31:0]
+@28
+TOP.tb_core.dut.memwb_valid_q
+@22
+TOP.tb_core.dut.memwb_pc4_q[31:0]
+@28
+TOP.tb_core.dut.wb_rd_we
+@24
+TOP.tb_core.dut.wb_rd_addr[4:0]
+@22
+TOP.tb_core.dut.wb_rd_data[31:0]
+[pattern_trace] 1
+[pattern_trace] 0
