@@ -6,19 +6,31 @@
 
 * **Course:** [EECG341] Advanced Processor Architecture (Cairo University — Faculty of Engineering - EECE Department)
 * **Project:** 5-Stage Pipelined RV32I Processor
-* **Group Name:** `TODO(owner): Insert Group Name`
-* **Demo Video Link:** `TODO(owner): Insert Google Drive / Unlisted YouTube Link — Ensure View Access Is Enabled`
+* **Group Name:** `[FILL: group name]`
+* **Demo Video Link:** `[FILL: demo video link]`
 
 ### Group Members & Contributions
 
-| # | Full Name | Student ID | Primary Contribution(s) |
-| :---: | :--- | :--- | :--- |
-| 1 | `TODO(owner)` | | |
-| 2 | `TODO(owner)` | | |
-| 3 | `TODO(owner)` | | |
-| 4 | `TODO(owner)` | | |
-| 5 | `TODO(owner)` | | |
-| 6 | `TODO(owner)` | | |
+<!-- Team poll sub-task list (not yet assigned to named members except Mohamed Mohamed Raafat Hal):
+     Phase 1: forwarding unit / load-use stall + hazard testing
+     Phase 2: branches + flush / exceptions + handler redirect / BHT + BTB + CPI testing
+     Phase 3: cache / TLB + page table -->
+
+| Name | Student ID | Phase(s) | Contribution |
+| :--- | :---: | :--- | :--- |
+| Mohamed Mohamed Raafat Hal | 91240686 | Phase 0, Phase 3, Bonus | Phase 0 baseline datapath check; Phase 3 memory hierarchy (TLB + page table); Bonus assertions & coverage |
+| Mohamed Hossam Elsawy Omran | 91240645 | Phase 1 | Phase 1 pipeline hazards |
+| Mohamed Ahmed Mohamed Ahmed Mahmoud | 91240630 | Phase 2 | Phase 2 exceptions & branch prediction |
+| Ebrahim Sami Abdelraouf Idris | 91240054 | Phase 2 | Phase 2 exceptions & branch prediction |
+| Mohamed Hamdi Fathi | 91240651 | Phase 2 | Phase 2 exceptions & branch prediction |
+| Aly Khaled Aly Ahmed Gano | 91240475 | Phase 3 | Phase 3 memory hierarchy |
+
+### Per-Phase Contributions
+* **Phase 0 baseline datapath check:** Mohamed Mohamed Raafat Hal (91240686)
+* **Phase 1 pipeline hazards:** Mohamed Hossam Elsawy Omran (91240645)
+* **Phase 2 exceptions & branch prediction:** Mohamed Ahmed Mohamed Ahmed Mahmoud (91240630), Ebrahim Sami Abdelraouf Idris (91240054), Mohamed Hamdi Fathi (91240651)
+* **Phase 3 memory hierarchy:** Aly Khaled Aly Ahmed Gano (91240475), Mohamed Mohamed Raafat Hal (91240686 — TLB + page table)
+* **Bonus assertions & coverage:** Mohamed Mohamed Raafat Hal (91240686)
 
 ---
 
@@ -38,9 +50,8 @@
 * **Integrated `phase0_basic.s` with Phase 3 TLB signals:** `WFs/Phase_0/phase0_basic_tlb_full.png`, `WFs/Phase_0/phase0_basic_tlb_zoom.png` (moved from `docs/waveforms/`).
 
 ### 0.3 Explicit AI Usage (Phase 0)
-* **What was asked:** `[FILL: Phase 0 tool & original prompt for writing phase0_basic.s, or state "None — written manually"]`
-* **What AI produced:** `[FILL: Phase 0 AI output / summary, or "N/A"]`
-* **How we verified / corrected it:** Verified `tb/programs/phase0_basic.s` against `sw/golden_model.py` (`20` logged retirements, **PASS** on both `phase0_Baseline_DatapathCheck` and final `submission/stage1-prep`).
+* **Summary note:** No separate verbatim Phase 0 AI transcript was attached to the repository (abridged note kept as-is).
+* **How we verified / corrected it:** Verified `tb/programs/phase0_basic.s` against `sw/golden_model.py` (`20` logged retirements, **PASS** on both `phase0_Baseline_DatapathCheck` and final integrated `main`).
 
 ---
 
@@ -71,8 +82,7 @@ All tests run via `make test PROGRAM=tb/programs/<file> MAX_CYCLES=2000` (defaul
 * **PASS screenshots:** `Results/Sample_HazardsDothex_PASS.png`, `Results/phase1_{both_operands,fwd_exmem,fwd_memwb,load_use,priority,store_data,X0}DOTs_PASS.png`.
 
 ### 1.3 Explicit AI Usage (Phase 1)
-* **What was asked:** `[FILL: Phase 1 tool & original prompt for hazard_unit.sv / Phase 1 tests, or state "None — written manually"]`
-* **What AI produced:** `[FILL: Phase 1 AI output / summary, or "N/A"]`
+* **Summary note:** No separate verbatim Phase 1 AI transcript was attached to the repository (abridged note kept as-is).
 * **How we verified / corrected it:** Verified all 10 Phase 1 tests against `sw/golden_model.py` (`PASS`), with waveforms in `WFs/Phase_1/`. During Bonus coverage closure (see `docs/ai_log.md` Entry 7), `phase1_cov_rv32i_ops.s` was added to exercise previously uncovered `ALU_SLT`/`ALU_SLTU` and R/I-type decode paths.
 
 ---
@@ -160,7 +170,7 @@ All tests run via `make test PROGRAM=tb/programs/<file> MAX_CYCLES=2000` (defaul
   * **What AI produced:** Precise exception logic in `rtl/core_top.sv` / `rtl/ex_stage.sv`, `.org` in `sw/asm.py`, and 11 exception tests.
   * **How we verified / corrected it:** Mutation-checked flush/kill/redirect assertions; caught `sb`/`sh` overflow in `sw/golden_model.py` (fixed in PR #13) and fixed `fetch_misaligned_ex` + `bp_update_en` interaction in PR #10.
 * **Branch Prediction (Gemini, Google):**
-  * **What was asked / produced / verified:** See `docs/ai_log_bp.md` Entries 1–3 (abridged summaries; fixed `WIDTHTRUNC` on `BP_DYNAMIC`/`ENABLE_DYNAMIC` by changing `parameter bit` → `parameter int`, fixed `8×5` → `6×8` nested loop text, committed `phase2_bp_alias_stress.s`). `[FILL: Replace abridged Entries 1–3 in docs/ai_log_bp.md with verbatim Gemini prompts/replies if required by the rubric.]`
+  * **What was asked / produced / verified:** See `docs/ai_log_bp.md` Entries 1–3 (abridged summaries kept as-is; fixed `WIDTHTRUNC` on `BP_DYNAMIC`/`ENABLE_DYNAMIC` by changing `parameter bit` → `parameter int`, fixed `8×5` → `6×8` nested loop text, committed `phase2_bp_alias_stress.s`).
 
 ---
 
@@ -207,7 +217,7 @@ All tests run via `make test PROGRAM=tb/programs/<file> MAX_CYCLES=2000` (defaul
 
 *(Measured TLB CPI impact: +`5` cycles per miss at `PTW_LAT=4`, e.g., `phase3_tlb_evict.s` climbs from `15.90` bypass → `16.14` with 1 miss → `18.29` with 10 eviction misses; `phase3_tlb_hit_miss.s` climbs from `2.85` bypass → `3.23` at `PTW_LAT=4` → `3.54` at `PTW_LAT=8`.)*
 
-* **Cache waveforms:** `WFs/Phase_3/phase3_wf{1..5}_*.png`; PASS screenshots `Results/phase3_{DM,2way,tb_cache}_PASS.png`.
+* **Cache waveforms & results:** `WFs/Phase_3/phase3_wf{1..5}_*.png`; PASS screenshots `Results/phase3_{DM,2way,tb_cache}_PASS.png`; locality benchmark table `Results/phase3_locality_benchmark_table.png`.
 * **TLB waveforms (300 DPI + GTKWave `.gtkw` save files, documented in `WFs/Phase_3/README.md`):**
   * Back-to-back hits (store miss → 7 hits): `WFs/Phase_3/tlb_b2b_hits_{full,zoom}.png`, `tlb_b2b_hits.gtkw` *(also `tlb_hit_miss.gtkw`)*
   * Forced LRU eviction (`4`-entry / `256 B`): `WFs/Phase_3/tlb_evict_{full,zoom}.png`, `tlb_evict.gtkw`
@@ -218,7 +228,7 @@ All tests run via `make test PROGRAM=tb/programs/<file> MAX_CYCLES=2000` (defaul
   * Exceptions coinciding with TLB miss stall: `WFs/Phase_3/Phase_3_exc_tlb_stall.png`, `Results/phase3_tlb_stall_excDOTs_PASS.png`
 
 ### 3.3 Explicit AI Usage (Phase 3)
-* **Data Cache:** `[FILL: Tool & original prompt/output for rtl/cache.sv, tb_cache.sv, and phase3_{spatial,temporal,conflict}.s, or state "None — written manually"]`
+* **Data Cache:** No separate verbatim cache AI transcript was attached to the repository (abridged note kept as-is; verified via `tb_cache.sv` and `phase3_{spatial,temporal,conflict}.s`).
 * **Data TLB & PTW (PR #12 + waveform follow-up):**
   * **What was asked:** Implement the parameterized data-side TLB (`rtl/tlb.sv`), single-level PTW in `rtl/mem_stage.sv`, standalone `tb/tb_tlb.sv`, full-core tests, and report-quality TLB waveforms (`sw/render_tlb_waveforms.py`).
   * **What AI produced:** `rtl/tlb.sv`, PTW integration in `rtl/mem_stage.sv`, `tb/tb_tlb.sv`, `phase3_tlb_{hit_miss,evict,stall_exc,mispred_stall,lru_pattern}.s`, `WFs/Phase_3/tlb_*.{png,gtkw}`.

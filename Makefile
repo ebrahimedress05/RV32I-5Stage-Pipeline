@@ -13,6 +13,8 @@ TLB_ENTRIES   ?= 8
 TLB_PAGE_BITS ?= 12
 PTW_LAT       ?= 4
 ASSERTIONS    ?= 1
+GROUP         ?= TBD
+DEMO_URL      ?=
 
 TRAP_VECTOR_SV := $(patsubst 0x%,32'h%,$(patsubst 0X%,32'h%,$(TRAP_VECTOR)))
 
@@ -61,7 +63,7 @@ VFLAGS = --binary --timing --trace --assert -Wall \
          $(TOP_GFLAGS) \
          --Mdir $(BUILD_DIR)
 
-.PHONY: all build test test-assoc2 coverage coverage-report assemble clean
+.PHONY: all build test test-assoc2 coverage coverage-report report zip assemble clean
 
 all: test
 
@@ -123,6 +125,12 @@ coverage-report:
 
 assemble:
 	$(PYTHON) sw/asm.py $(PROGRAM)
+
+report:
+	$(PYTHON) sw/build_report.py --group "$(GROUP)" --demo-url "$(DEMO_URL)"
+
+zip: clean
+	$(PYTHON) sw/make_zip.py --group "$(GROUP)"
 
 clean:
 	rm -rf obj_dir obj_dir_* coverage logs *.vcd retire_log.txt golden_log.txt
