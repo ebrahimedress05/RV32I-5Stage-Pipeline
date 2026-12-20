@@ -45,6 +45,7 @@ CONFIG_SUFFIXES = [
     ("bp1_e4",  "bp1_e4"),
     ("ca2",     "ca2"),
     ("tlb4",    "tlb4"),
+    ("tlb0",    "tlb0"),
 ]
 
 

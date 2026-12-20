@@ -110,6 +110,11 @@ coverage:
 	  --top-module tb_core -GCACHE_ASSOC=1 -GBP_DYNAMIC=1 -GBP_ENTRIES=64 \
 	  -GTLB_ENABLE=1 -GTLB_ENTRIES=4 -GTLB_PAGE_BITS=8 -GPTW_LAT=4 \
 	  -GENABLE_ASSERTIONS=$(ASSERTIONS) --Mdir $(COV_DIR)_tlb4 $(RTL_SRCS) tb/tb_core.sv
+	$(VERILATOR) --binary --timing --assert --coverage -Wall \
+	  --timescale 1ns/1ps -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
+	  --top-module tb_core -GCACHE_ASSOC=1 -GBP_DYNAMIC=1 -GBP_ENTRIES=64 \
+	  -GTLB_ENABLE=0 -GTLB_ENTRIES=8 -GTLB_PAGE_BITS=12 -GPTW_LAT=4 \
+	  -GENABLE_ASSERTIONS=$(ASSERTIONS) --Mdir $(COV_DIR)_tlb0 $(RTL_SRCS) tb/tb_core.sv
 	@$(PYTHON) sw/cov_report.py --run-all --cov-dir $(COV_DIR) --out-dir $(COVERAGE_OUT)
 
 coverage-report:
