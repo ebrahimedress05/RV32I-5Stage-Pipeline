@@ -1,3 +1,469 @@
+# AI Usage Log (Verbatim): Phase 1 Pipeline Hazards
+
+**Tool:** Claude (Anthropic), chat interface
+**Task:** Phase 1, forwarding and 1-cycle load-use stall (`rtl/hazard_unit.sv`)
+
+Each entry shows the prompt exactly as sent, followed by the AI's reply (abridged where marked).
+
+---
+
+## Entry 1: Phase 1, pipeline hazards (`hazard_unit.sv`: forwarding and load-use stall)
+
+**Tool:** Claude (Anthropic), chat interface
+**Task:** Phase 1 (full forwarding and 1-cycle load-use stall)
+
+Prompts are shown exactly as sent. Replies are abridged (marked as such); code blocks are given as the AI produced them. Prompts that only pasted terminal logs or screenshots are described in brackets.
+
+### Prompt 1.1
+
+````text
+now i am assigned phase 1
+could you explain the phase ?
+````
+
+### Reply 1.1 (abridged)
+
+````markdown
+Explained the RAW hazard (a value needed in EX is only written back in WB) and the two mechanisms of the phase:
+
+1. Forwarding: route the result from EX/MEM (distance 1) and MEM/WB (distance 2) into the EX operands. The starter already has the muxes in `ex_stage.sv`; the work is the select logic in `hazard_unit.sv`. Rules: EX/MEM has priority over MEM/WB, and no forwarding when `rd == x0`.
+2. Load-use stall: a load's data exists only at the end of MEM, so the dependent instruction must wait one cycle. Detect `idex_mem_read && idex_rd != 0 && idex_rd matches id_rs1/id_rs2`, then freeze the PC and IF/ID and insert a bubble into ID/EX.
+
+Listed the files (`hazard_unit.sv`, `core_top.sv`) and the testing requirement (at least 5 directed tests, `sample_hazards.s` must go from FAIL to PASS). The AI said it had not opened the stub files and that port names and select encodings had to be checked in the repo.
+````
+
+### Prompt 1.2
+
+````text
+could you explain this part better ?
+````
+
+(Attached: the "Forwarding (bypassing)" paragraph from Reply 1.1.)
+
+### Reply 1.2 (abridged)
+
+````markdown
+Walked through a 4-instruction timeline showing that a dependent instruction one behind finds the value in EX/MEM, two behind in MEM/WB, and three behind in the register file (WB-to-ID bypass). Gave the per-operand pseudocode:
+
+```
+if (EX/MEM.RegWrite && EX/MEM.rd != 0 && EX/MEM.rd == ID/EX.rs1)  forward_a = FROM_EXMEM
+else if (MEM/WB.RegWrite && MEM/WB.rd != 0 && MEM/WB.rd == ID/EX.rs1)  forward_a = FROM_MEMWB
+else  forward_a = NO_FORWARD
+```
+
+Explained why each condition exists (`RegWrite`, `rd != 0`, `rd == rs`) and why EX/MEM must be checked first (two older writes to the same register: the newer one wins).
+````
+
+### Prompt 1.3
+
+````text
+also could you explain this part as i didn't get it
+````
+
+(Attached: the "x0 protection" paragraph.)
+
+### Reply 1.3 (abridged)
+
+````markdown
+x0 always reads 0 and writes to it are discarded, but forwarding compares register numbers only and bypasses the register file. Example: `addi x0, x1, 5` followed by `add x2, x0, x3` would forward 15 as x0 without the `rd != 0` check. Gave a test: `addi x1,x0,10; addi x0,x1,5; add x2,x0,x1` must give x2 = 10 (the bug gives 25).
+````
+
+### Prompt 1.4
+
+````text
+also this part i want to understand it better
+````
+
+(Attached: the "Load-use stall" paragraph.)
+
+### Reply 1.4 (abridged)
+
+````markdown
+Showed with a cycle table why forwarding cannot help (the load data exists at the end of MEM, the consumer needs it at the start of EX in the same cycle) and what the one-cycle stall does: freeze PC, freeze IF/ID, zero the ID/EX control signals (`RegWrite`, `MemRead`, `MemWrite`). Gave the detection condition, the cases with no stall (unrelated instruction, or a `nop` between the load and the use) and the case that does stall (a store whose data register is the loaded one).
+````
+
+### Prompt 1.5
+
+````text
+now i have modifyied the hazard_unit.sv code and i want you to read it and check if there is an optimized version of it 
+
+```systemverilog
+// ============================================================
+// hazard_unit.sv — PHASE 1 STUB
+// ------------------------------------------------------------
+// As shipped, this module outputs no forwarding and no stalls,
+// so back-to-back RAW hazards and load-use hazards compute
+// wrong results.
+//
+// Phase 1 TODO:
+//   1. FORWARDING (fwd_a_sel, fwd_b_sel):
+//      Compare idex_rs1_addr / idex_rs2_addr against:
+//        - exmem_rd_addr (when exmem_reg_write && exmem_rd_addr != 0) -> 2'b01
+//        - memwb_rd_addr (when memwb_reg_write && memwb_rd_addr != 0) -> 2'b10
+//      EX/MEM (2'b01) MUST take priority over MEM/WB (2'b10).
+//
+//   2. LOAD-USE STALL (stall_if, stall_id, bubble_ex):
+//      When idex_mem_read && (idex_rd_addr != 0) &&
+//           (idex_rd_addr == id_rs1_addr || idex_rd_addr == id_rs2_addr):
+//      Assert stall_if = 1, stall_id = 1, bubble_ex = 1 for 1 cycle.
+// ============================================================
+module hazard_unit import rv32i_pkg::*; (
+    input  logic [4:0] id_rs1_addr,
+    input  logic [4:0] id_rs2_addr,
+
+    input  logic [4:0] idex_rs1_addr,
+    input  logic [4:0] idex_rs2_addr,
+    input  logic [4:0] idex_rd_addr,
+    input  logic       idex_mem_read,
+
+    input  logic [4:0] exmem_rd_addr,
+    input  logic       exmem_reg_write,
+
+    input  logic [4:0] memwb_rd_addr,
+    input  logic       memwb_reg_write,
+
+    output logic [1:0] fwd_a_sel,
+    output logic [1:0] fwd_b_sel,
+    output logic       stall_if,
+    output logic       stall_id,
+    output logic       bubble_ex
+);
+
+  /* verilator lint_off UNUSEDSIGNAL */
+  // ---------------- STUB: replace below in Phase 1 ----------------
+  // FORWARDING 
+  always_comb begin
+    fwd_a_sel = 2'b00;
+    fwd_b_sel = 2'b00;
+    if (exmem_reg_write && exmem_rd_addr != 0) begin
+      if (idex_rs1_addr == exmem_rd_addr) begin
+        fwd_a_sel = 2'b01;
+      end
+      else if (idex_rs2_addr == exmem_rd_addr) begin
+        fwd_b_sel = 2'b01;
+      end
+      else begin
+        fwd_a_sel = 2'b00;
+        fwd_b_sel = 2'b00;
+      end
+    end
+    else if (memwb_reg_write && memwb_rd_addr != 0) begin
+      if (idex_rs1_addr == memwb_rd_addr) begin
+        fwd_a_sel = 2'b10;
+      end
+      else if (idex_rs2_addr == memwb_rd_addr) begin
+        fwd_b_sel = 2'b10;
+      end
+      else begin
+        fwd_a_sel = 2'b00;
+        fwd_b_sel = 2'b00;
+      end
+    end
+    else begin
+      fwd_a_sel = 2'b00;
+      fwd_b_sel = 2'b00;
+    end
+  end
+  // LOAD-USE STALL
+  always_comb begin
+    stall_if  = 1'b0;
+    stall_id  = 1'b0;
+    bubble_ex = 1'b0;
+    if (idex_mem_read && (idex_rd_addr != 0) && (idex_rd_addr == id_rs1_addr || idex_rd_addr == id_rs2_addr)) begin
+      stall_if = 1;
+      stall_id = 1;
+      bubble_ex = 1;
+    end
+    else begin
+      stall_if  = 1'b0;
+      stall_id  = 1'b0;
+      bubble_ex = 1'b0;
+    end
+  end
+  // ---------------- end stub ----------------
+  /* verilator lint_on UNUSEDSIGNAL */
+
+endmodule : hazard_unit
+```
+````
+
+### Reply 1.5 (abridged)
+
+````markdown
+The AI found two functional bugs in the student's forwarding block and said the load-use stall block was correct.
+
+Bug 1: `rs1` and `rs2` were checked with `else if`, so when `rs1` matched, `rs2` was never checked (`add x3, x1, x1` after `addi x1, x0, 5` left `fwd_b_sel` at 00).
+
+Bug 2: the MEM/WB check sat in the `else` of "EX/MEM is writing a register". MEM/WB was therefore only checked when EX/MEM wrote nothing, instead of when EX/MEM did not match this operand (`addi x1`, `addi x2`, `add x3, x1, x4` never forwarded x1 from MEM/WB).
+
+Corrected version, each operand decided independently with EX/MEM priority:
+
+```systemverilog
+  // A stage can forward only if it writes a register other than x0
+  logic exmem_fwd_ok, memwb_fwd_ok;
+  assign exmem_fwd_ok = exmem_reg_write && (exmem_rd_addr != 5'd0);
+  assign memwb_fwd_ok = memwb_reg_write && (memwb_rd_addr != 5'd0);
+
+  // FORWARDING: each operand is decided independently, EX/MEM has priority
+  always_comb begin
+    if (exmem_fwd_ok && (exmem_rd_addr == idex_rs1_addr))
+      fwd_a_sel = 2'b01;
+    else if (memwb_fwd_ok && (memwb_rd_addr == idex_rs1_addr))
+      fwd_a_sel = 2'b10;
+    else
+      fwd_a_sel = 2'b00;
+
+    if (exmem_fwd_ok && (exmem_rd_addr == idex_rs2_addr))
+      fwd_b_sel = 2'b01;
+    else if (memwb_fwd_ok && (memwb_rd_addr == idex_rs2_addr))
+      fwd_b_sel = 2'b10;
+    else
+      fwd_b_sel = 2'b00;
+  end
+
+  // LOAD-USE STALL: one cycle, all three signals move together
+  logic load_use;
+  assign load_use = idex_mem_read && (idex_rd_addr != 5'd0) &&
+                    ((idex_rd_addr == id_rs1_addr) || (idex_rd_addr == id_rs2_addr));
+
+  assign stall_if  = load_use;
+  assign stall_id  = load_use;
+  assign bubble_ex = load_use;
+```
+
+The AI also proposed three tests that expose the old bugs: both operands from EX/MEM (A), rs1 from EX/MEM and rs2 from MEM/WB (B), and EX/MEM writing an unrelated register while MEM/WB matches (C).
+````
+
+### Prompt 1.6
+
+````text
+now what is remaining to do ?
+````
+
+[Second prompt in the same step, sent after the student ran `sample_hazards.s` and pasted the terminal log, which ended in `PASS ... (7 retirements)`:]
+
+````text
+i have run it and it passes 
+should i check integration also ?
+````
+
+### Reply 1.6 (abridged)
+
+````markdown
+First reply: a checklist (apply the fix, check `core_top.sv` wiring, write the directed tests, capture evidence, write the report and AI Usage section, push).
+
+Second reply: yes, do a light integration check. The PASS shows the forwarding selects reach `ex_stage` with a working encoding, but `sample_hazards.s` has only 8 instructions and may not exercise the stall path, both operands independently, priority, x0, or the exact one-cycle length of the stall (the diff only compares the final retirement trace). Suggested checking that `stall_if` gates the PC, `stall_id` gates IF/ID and `bubble_ex` zeroes the ID/EX controls, running a load-use test, and looking at the stall signals in the waveform. The AI had not seen `core_top.sv`.
+````
+
+### Prompt 1.7
+
+````text
+this part is the remaining now 
+tell me what is in your mind about this part
+````
+
+(Attached: the "write at least 5 directed tests" checklist.)
+
+### Reply 1.7 (abridged)
+
+````markdown
+Principles: one feature per test, each test must fail without the feature, distinct easy-to-check values, files named `phase1_*.s`. Seven programs were proposed (all end with `ebreak`):
+
+1. `phase1_fwd_exmem.s` (distance 1):
+```
+addi x1, x0, 5
+addi x2, x1, 3
+addi x3, x2, 2
+addi x4, x3, 1
+ebreak
+```
+2. `phase1_fwd_memwb.s` (distance 2):
+```
+addi x4, x0, 100
+nop
+nop
+nop
+addi x1, x0, 5
+addi x2, x0, 6
+add  x3, x1, x4     # 105
+add  x5, x2, x1     # 11
+ebreak
+```
+3. `phase1_priority.s` (EX/MEM beats MEM/WB):
+```
+addi x1, x0, 5
+addi x1, x0, 9
+add  x2, x1, x1     # 18; wrong priority gives 10
+ebreak
+```
+4. `phase1_x0.s`:
+```
+addi x1, x0, 10
+addi x0, x1, 5
+add  x2, x0, x1     # 10 (bug gives 25)
+addi x0, x1, 7
+nop
+add  x3, x0, x1     # 10
+ebreak
+```
+5. `phase1_load_use.s`:
+```
+addi x2, x0, 64
+addi x5, x0, 7
+sw   x5, 0(x2)
+lw   x1, 0(x2)
+add  x3, x1, x1     # stall once -> 14
+lw   x4, 0(x2)
+sw   x4, 4(x2)      # store data is the loaded value, must also stall
+lw   x6, 4(x2)      # 7
+ebreak
+```
+6. `phase1_both_operands.s` (Tests A, B, C from Reply 1.5):
+```
+addi x1, x0, 5
+add  x3, x1, x1     # A: both from EX/MEM; expect 10
+addi x2, x0, 7
+addi x4, x0, 5
+add  x6, x4, x2     # B: rs1 EX/MEM, rs2 MEM/WB; expect 12
+addi x7, x0, 1
+addi x8, x0, 2
+add  x9, x7, x10    # C: rs1 MEM/WB, x10 untouched; expect 1
+ebreak
+```
+7. `phase1_store_data.s`:
+```
+addi x2, x0, 64
+addi x5, x0, 7
+addi x6, x5, 1
+sw   x6, 0(x2)      # store data forwarded from EX/MEM
+lw   x7, 0(x2)      # 8
+ebreak
+```
+
+The AI said to check that `asm.py` supports `nop`/`ebreak`/`sw`/`lw`, that address 64 is valid for `dmem`, and to run the tests on a deliberately broken version to prove they can fail.
+````
+
+### Prompt 1.8
+
+````text
+[Seven `make test PROGRAM=tb/programs/phase1_*.s` logs pasted: x0, store_data, priority, load_use, fwd_memwb, fwd_exmem, both_operands. All ended in "PASS: ... matches golden_model.py".]
+````
+
+### Reply 1.8 (abridged)
+
+````markdown
+All seven PASS. From the pasted cycle and retirement numbers the AI derived: every test finishes in (instructions + 3) cycles except `phase1_load_use`, which takes 5 extra. Forwarding therefore adds no cycles, and the two extra cycles in `load_use` match its two load-use pairs (one stall per hazard).
+
+| Test | Instructions | Cycles | Cycles minus instructions | Retirements |
+|---|---|---|---|---|
+| fwd_exmem | 5 | 8 | 3 | 4 |
+| priority | 4 | 7 | 3 | 3 |
+| x0 | 7 | 10 | 3 | 3 |
+| store_data | 6 | 9 | 3 | 5 |
+| fwd_memwb | 9 | 12 | 3 | 5 |
+| both_operands | 9 | 12 | 3 | 8 |
+| load_use | 9 | 14 | 5 | 8 |
+
+The AI inferred (from the x0 test showing 3 retirements for 7 instructions) that the golden model does not log writes to x0, `nop` or `ebreak`. It listed "break-it" checks to run for the report (remove `rd != 0`, swap the priority, use the old `hazard_unit.sv`, disable the stall) and stated that a PASS only proves something if the test fails on a broken design.
+````
+
+### Prompt 1.9
+
+````text
+phase1_both_operands
+the file code say it's 
+addi x1, x0, 5
+add  x3, x1, x1     # Test A: both from EX/MEM -> 10
+
+addi x2, x0, 7
+addi x4, x0, 5
+add  x6, x4, x2     # Test B: rs1 from EX/MEM, rs2 from MEM/WB -> 12
+
+addi x7, x0, 1
+addi x8, x0, 2
+add  x9, x7, x10    # Test C: EX/MEM unrelated, MEM/WB matches -> 1 + x10
+ebreak
+but it's 01 not 10 and the wf shows like what i said
+````
+
+[Follow-up:]
+
+````text
+i mean your comment 
+ # Test A: both from EX/MEM -> 10
+````
+
+### Reply 1.9 (abridged)
+
+````markdown
+The `-> 10` in the AI's comment was the expected result value (x3 = 5 + 5), not the select encoding `2'b10`; it was an ambiguous comment written by the AI. Both selects `01` for Test A are correct. Gave the expected selects per `add` (A: 01/01, B: 01/10, C: 10/00) and rewrote the comments so encodings and expected values are labelled separately:
+
+```
+add  x3, x1, x1     # Test A: rs1 and rs2 both forwarded from EX/MEM (sel=01,01); expect x3 = 10 (decimal)
+add  x6, x4, x2     # Test B: rs1 from EX/MEM (01), rs2 from MEM/WB (10); expect x6 = 12
+add  x9, x7, x10    # Test C: rs1 from MEM/WB (10), rs2 none (00); expect x9 = 1
+```
+````
+
+### Prompt 1.10
+
+````text
+[Screenshot of the `phase1_fwd_exmem` waveform: clk, cycle count, retire pc, fwd a sel, fwd b sel]
+why here both operands has been set forward for one clock cycle?
+````
+
+### Reply 1.10 (abridged)
+
+````markdown
+`fwd_a_sel = 01` for three cycles is correct (a chain of three dependent `addi`, each taking rs1 from EX/MEM). The one-cycle `fwd_b_sel = 01` is a false match: `addi` has no rs2, but its immediate bits [24:20] are read by the hazard unit as an rs2 field. In `addi x3, x2, 2` the immediate 2 looks like register x2, which is the `rd` of the instruction ahead. It does not change the result because `addi` takes its second ALU input from the immediate. The same false match could cause an unnecessary load-use stall; the AI suggested optional `uses_rs1` / `uses_rs2` decode flags to gate the comparisons and said it had not seen `id_stage.sv`. The AI assumed purple = `fwd_a_sel` and cyan = `fwd_b_sel` because the labels were cut off.
+````
+
+### Prompt 1.11
+
+````text
+[Screenshot of the `phase1_priority` waveform with fwd a sel and fwd b sel visible]
+why here also fwd_b has worked twice while fwd_a should take this instead and also explain why he didn't used the one from execute in the second one ?
+````
+
+[Follow-up:]
+
+````text
+does it work correctly ?
+````
+
+### Reply 1.11 (abridged)
+
+````markdown
+Pulse 1: with the `add` in EX, `addi x1,0,9` is in EX/MEM and `addi x1,0,5` is in MEM/WB, so both stages match x1 for both operands; both selects show `01`, so EX/MEM won and x2 = 18. This is the priority proof.
+
+Pulse 2 (`fwd_b_sel = 10`): the `ebreak` (0x00100073) is in EX; its bits [24:20] equal 1, read as rs2 = x1. By then the `add` (rd = x2) is in EX/MEM and the x1 value has moved to MEM/WB, so the unit falls through to MEM/WB. A false match on instruction bits, harmless because `ebreak` does not read operands.
+
+"Does it work correctly?": yes, supported by the golden-model PASS (if MEM/WB had won, x2 would be 10, not 18), the waveform (both selects `01` when both stages match) and the harmlessness of the second pulse. The AI suggested a mutation check: swap the priority order and confirm `phase1_priority.s` fails with x2 = 10.
+````
+
+### Summary of what was built
+
+- `rtl/hazard_unit.sv`: forwarding selects `fwd_a_sel` / `fwd_b_sel` (`01` = EX/MEM, `10` = MEM/WB) decided independently per operand with EX/MEM priority and `rd != 0` protection; one `load_use` condition drives `stall_if`, `stall_id` and `bubble_ex`.
+- Tests in `tb/programs/`: `phase1_fwd_exmem`, `phase1_fwd_memwb`, `phase1_priority`, `phase1_x0`, `phase1_load_use`, `phase1_both_operands`, `phase1_store_data`.
+
+### How it was verified
+
+- `sample_hazards.s` and all seven `phase1_*.s` programs PASS against `golden_model.py` (the student ran them and pasted the logs).
+- Cycle counts show no extra cycles for forwarding and exactly one extra cycle per load-use pair in `phase1_load_use` (14 cycles for 9 instructions, two load-use pairs).
+- Waveforms of `phase1_fwd_exmem` and `phase1_priority` were checked against the expected select values (the AI read the screenshots the student sent).
+
+### Corrections and honest notes
+
+- The student's first version of `hazard_unit.sv` had the two bugs described in Reply 1.5. They were found by the AI reading the code. The log does not show whether the old version failed any test, because the tests were written after the fix.
+- The AI's comment `# Test A: both from EX/MEM -> 10` was ambiguous (result value vs. select encoding) and was rewritten (Reply 1.9).
+- The AI never saw `core_top.sv`. The wiring of the stall signals (PC freeze, IF/ID freeze, ID/EX bubble) is supported only by the passing tests and the cycle counts, not by reading the file.
+- The one-cycle length of the stall is inferred from the cycle counts; a waveform of `stall_if` / `stall_id` / `bubble_ex` for `phase1_load_use` is not part of this entry.
+- The statement that the golden model does not log x0 writes, `nop` or `ebreak` is the AI's inference from the retirement counts, not read from `golden_model.py`.
+- The AI recommended mutation checks (remove `rd != 0`, swap the priority, old `hazard_unit.sv`, disable the stall). They were not run as part of this entry. [Student: update this line if you run them.]
+- The false matches on instruction bits that are not register fields (`addi` immediate, `ebreak`) were observed in the waveforms. The suggested `uses_rs1` / `uses_rs2` gating was not implemented in Phase 1.
+
+---
+
 # AI Usage Log (Verbatim): Phase 2 Branches + Flush
 
 **Tool:** Claude (Anthropic), chat interface
